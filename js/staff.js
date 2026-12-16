@@ -590,8 +590,8 @@ function renderSet() {
     '</section>' +
 
     '<section class="card set">' +
-      '<h2>📍 장소 목록</h2><p class="muted">한 줄에 하나. 선생님 화면에 이 순서대로 나와요.</p>' +
-      '<textarea id="sLocs" rows="10">' + esc(c.locs.join('\n')) + '</textarea>' +
+      '<h2>📍 장소 목록</h2><p class="muted">한 줄에 하나. <code># 학급</code>·<code># 특별실</code>·<code># 일반실</code>처럼 <b>#으로 시작하는 줄은 묶음 이름</b>이에요. 선생님 화면에 이 순서대로 나와요.</p>' +
+      '<textarea id="sLocs" rows="14">' + esc(c.locGroups.map(function (g) { return '# ' + g.g + '\n' + g.items.join('\n'); }).join('\n')) + '</textarea>' +
       '<div class="row"><button type="button" class="btn main" id="sLocsSave">저장</button><button type="button" class="btn ghost" id="sLocsDef">기본값으로</button></div>' +
     '</section>' +
 
@@ -653,9 +653,10 @@ function renderSet() {
   /* 장소 */
   $('sLocsSave').onclick = function () {
     var v = $('sLocs').value.split('\n').map(function (s) { return s.trim().slice(0, 40); }).filter(Boolean);
-    var seen = {}; v = v.filter(function (x) { if (seen[x]) return false; seen[x] = 1; return true; });
-    if (!v.length) return toast('장소를 하나 이상 적어 주세요.');
-    FB.update('config', { locs: v.join('\n'), at: FB.now() }).then(function () { toast('장소 ' + v.length + '곳을 저장했어요.'); }, setErr);
+    var seen = {}; v = v.filter(function (x) { if (x.charAt(0) !== '#' && seen[x]) return false; seen[x] = 1; return true; });
+    var n = v.filter(function (x) { return x.charAt(0) !== '#'; }).length;
+    if (!n) return toast('장소를 하나 이상 적어 주세요.');
+    FB.update('config', { locs: v.join('\n'), at: FB.now() }).then(function () { toast('장소 ' + n + '곳을 저장했어요.'); }, setErr);
   };
   $('sLocsDef').onclick = function () { $('sLocs').value = DEF_LOCS; toast('기본값을 넣었어요. 저장을 눌러야 바뀌어요.'); };
 

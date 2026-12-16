@@ -90,9 +90,13 @@ function renderWrite() {
     '<div class="w-grid"><div class="w-main">' +
     '<section class="card fld" id="fLoc">' +
       '<div class="lbl"><em>1</em> 어디에서 고장 났나요?</div>' +
-      '<div class="chips">' + cfg.locs.map(function (l) {
-        return '<button type="button" class="chip' + (F.loc === l && !F.locFree ? ' on' : '') + '" data-loc="' + esc(l) + '">' + esc(l) + '</button>';
-      }).join('') + '<button type="button" class="chip add' + (F.locFree ? ' on' : '') + '" data-loc="__free">✏️ 직접 적기</button></div>' +
+      cfg.locGroups.map(function (g) {
+        var ico = g.g === '학급' ? '🏫' : g.g === '특별실' ? '🔬' : g.g === '일반실' ? '🏢' : '📍';
+        return '<div class="loc-g"><div class="loc-h">' + ico + ' ' + esc(g.g) + '</div><div class="chips">' + g.items.map(function (l) {
+          return '<button type="button" class="chip' + (F.loc === l && !F.locFree ? ' on' : '') + '" data-loc="' + esc(l) + '">' + esc(l) + '</button>';
+        }).join('') + '</div></div>';
+      }).join('') +
+      '<div class="chips"><button type="button" class="chip add' + (F.locFree ? ' on' : '') + '" data-loc="__free">✏️ 목록에 없어요 · 직접 적기</button></div>' +
       (F.locFree ? '<input id="fLocFree" maxlength="40" placeholder="장소 이름 (예: 2층 복도, 운동장 방송함)" value="' + esc(F.loc) + '">' : '') +
       '<input id="fLocD" maxlength="60" placeholder="자세한 위치 (선택) — 예: 교사용 책상 왼쪽 모니터" value="' + esc(F.locD) + '">' +
     '</section>' +

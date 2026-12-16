@@ -131,12 +131,39 @@ var ACT = {
 };
 
 /* ── 기본 목록 (⚙️ 설정에서 바꾸면 config 값이 이긴다) ── */
+/* 장소 목록: 한 줄에 하나. '# 이름' 줄은 묶음 제목(학급·특별실·일반실) */
 var DEF_LOCS = [
+  '# 학급',
   '1학년 1반', '1학년 2반', '2학년 1반', '2학년 2반', '3학년 1반', '3학년 2반',
   '4학년 1반', '4학년 2반', '5학년 1반', '5학년 2반', '6학년 1반', '6학년 2반',
   '도움반(동백 / 1층)', '도움반(느티나무 / 2층)',
-  '교무실', '교장실', '행정실', '보건실', '도서관', 'AI실', 'Wee클래스(3층)', '교과전담실', '과학실', '강당', '방송실'
+  '# 특별실',
+  'AI실', '과학실', '도서관', '교과전담실', 'Wee클래스(3층)', '강당', '방송실',
+  '# 일반실',
+  '교무실', '교장실', '행정실', '보건실'
 ].join('\n');
+var LOC_GROUPS = ['학급', '특별실', '일반실'];
+/** 묶음 제목이 없는 예전 목록을 이름으로 나누기 */
+function guessLocGroup(l) {
+  if (/학년|[0-9]+-[0-9]+|반\s*$|도움반|유치원/.test(l)) return '학급';
+  if (/교무|교장|교감|행정|보건|상담실|숙직|당직|급식|조리|기사|주무관|회의실|연구실|현관|복도/.test(l)) return '일반실';
+  return '특별실';
+}
+/** locs 글 → [{g:'학급', items:[…]}, …] (빈 묶음은 뺌) */
+function locGroupsOf(text) {
+  var lines = String(text || DEF_LOCS).split('\n').map(function (s) { return s.trim(); }).filter(Boolean);
+  var hasHead = lines.some(function (l) { return l.charAt(0) === '#'; });
+  var out = [], cur = null, find = function (g) { for (var i = 0; i < out.length; i++) if (out[i].g === g) return out[i]; return null; };
+  lines.forEach(function (l) {
+    if (l.charAt(0) === '#') { var g = l.replace(/^#+\s*/, '') || '기타'; cur = find(g) || (out.push({ g: g, items: [] }), out[out.length - 1]); return; }
+    if (hasHead) { if (!cur) { cur = { g: '기타', items: [] }; out.push(cur); } cur.items.push(l); return; }
+    var gg = guessLocGroup(l), box = find(gg);
+    if (!box) { box = { g: gg, items: [] }; out.push(box); }
+    box.items.push(l);
+  });
+  if (!hasHead) out.sort(function (a, b) { return LOC_GROUPS.indexOf(a.g) - LOC_GROUPS.indexOf(b.g); });
+  return out.filter(function (x) { return x.items.length; });
+}
 var DEF_DEVS = {
   pc:      { l: '컴퓨터',        i: '💻', o: 1,  s: '전원 안 켜짐|부팅 안 됨(검은 화면)|느림·멈춤|소리 안 남|윈도우 비밀번호 초기화|교체·설치 요청' },
   monitor: { l: '모니터',        i: '🖥️', o: 2,  s: '화면 안 나옴|액정 깨짐|해상도·화면 크기 이상|듀얼모니터 연결|전원 안 들어옴|설치·이동 요청' },
@@ -249,7 +276,8 @@ var DEF_AUTO = 3;     // 완료 뒤 선생님이 확인하지 않으면 며칠 �
 /** config → 쓰기 좋은 모양. 빈 값은 기본값 */
 function cfgOf(c) {
   c = c || {};
-  var locs = String(c.locs || DEF_LOCS).split('\n').map(function (s) { return s.trim(); }).filter(Boolean);
+  var locGroups = locGroupsOf(c.locs || DEF_LOCS);
+  var locs = []; locGroups.forEach(function (g) { locs = locs.concat(g.items); });
   var src = c.devs && Object.keys(c.devs).length ? c.devs : DEF_DEVS;
   var devs = Object.keys(src).map(function (k) {
     var d = src[k] || {};
@@ -257,7 +285,7 @@ function cfgOf(c) {
   }).sort(function (a, b) { return a.o - b.o; });
   var names = String(c.names || DEF_NAMES).split(',').map(function (s) { return s.trim(); }).filter(Boolean);
   return {
-    locs: locs, devs: devs, names: names,
+    locs: locs, locGroups: locGroups, devs: devs, names: names,
     auto: c.auto == null ? DEF_AUTO : Number(c.auto),
     gas: c.gas || '', school: c.school || '', migAt: c.migAt || 0
   };

@@ -52,3 +52,7 @@
   .done-card{max-width:720px;margin:0 auto}
 }
 @media (min-width:1280px){ .w-grid{grid-template-columns:minmax(0,1fr) 400px} }
+.loc-g{display:flex;flex-direction:column;gap:6px;padding:10px 0 12px;border-bottom:1px dashed var(--line)}
+.loc-g:first-of-type{padding-top:2px}
+.loc-h{font-size:14px;font-weight:900;color:var(--sub)}
+@media (min-width:1024px){.loc-g{display:grid;grid-template-columns:92px 1fr;align-items:start;gap:12px}.loc-h{padding-top:10px;font-size:15px}}

@@ -8,7 +8,7 @@
 
 | 파일 | 하는 일 |
 |---|---|
-| `index.html` + `js/teacher.js` + `css/teacher.css` | **선생님**. ✍️ 요청하기(장소 → 기기 → 증상 여러 개(고르면 💡 먼저 해 볼 것 — common.js `TIPS`·`tipsFor`, 보낸 뒤 화면에도) → 자세히 → 사진 3장 → 급함 → 이름 → 확인창 → 보내기) · 📋 내 요청(uid 로 찾음, 진행 단계 표시, 완료면 [👍 해결됐어요]/[🔁 아직 안 돼요], 접수면 [요청 취소]) · 🏫 전체 현황(열린 요청 + 🗂️ 지난 기록 찾기 — 🔎 단추·Enter, 많이 나온 장소 칩, 20개씩 더 보기). `?loc=장소` 면 장소를 미리 고름(교실 QR). 같은 장소·기기에 열린 요청이 있으면 ⚠️ 안내(보내기는 막지 않음). 이름은 `rp_name` 에 기억 |
+| `index.html` + `js/teacher.js` + `css/teacher.css` | **선생님**. ✍️ 요청하기(장소(학급·특별실·일반실 묶음, `cfg.locGroups`) → 기기 → 증상 여러 개(고르면 💡 먼저 해 볼 것 — common.js `TIPS`·`tipsFor`, 보낸 뒤 화면에도) → 자세히 → 사진 3장 → 급함 → 이름 → 확인창 → 보내기) · 📋 내 요청(uid 로 찾음, 진행 단계 표시, 완료면 [👍 해결됐어요]/[🔁 아직 안 돼요], 접수면 [요청 취소]) · 🏫 전체 현황(열린 요청 + 🗂️ 지난 기록 찾기 — 🔎 단추·Enter, 많이 나온 장소 칩, 20개씩 더 보기). `?loc=장소` 면 장소를 미리 고름(교실 QR). 같은 장소·기기에 열린 요청이 있으면 ⚠️ 안내(보내기는 막지 않음). 이름은 `rp_name` 에 기억 |
 | `staff.html` + `js/staff.js` + `css/staff.css` | **처리자(업무담당·기사님)**. PIN + 이름 고르기 로그인 — 👑 관리자 PIN(설정·삭제·가져오기·PIN 바꾸기) / 🧰 처리자 PIN(기사님, 처리 대기·전체 기록만, ⚙️ 탭 숨김). 관리자 PIN 이 없던 예전 데이터면 대기판에 '관리자 PIN 정하기' 안내(`setAdminPin`). 📥 처리 대기(요약 5칸, 필터, 급함 → 오래된 순, 경과일 배지, 미확인 빨간 점) · 🗂️ 전체 기록(🔎 찾기·상태·기간, CSV 받기) · 이관 전이면 대기판·전체 기록에 📦 가져오기 안내 · ⚙️ 설정(주소·교실 QR 인쇄·텔레그램 GAS 주소·장소·기기/증상·처리자 이름·자동 종결 일수·학교 이름·PIN 바꾸기·📦 구글설문 가져오기·🛡️ 규칙 확인). `?id=` 면 그 요청을 바로 엶(텔레그램 링크) |
 | `setup.html` + `js/setup.js` + `css/setup.css` | 다른 학교 공유용: `#guide` 소개 / `#connect` Firebase 연결 → 처리판 주소 |
 | `js/common.js` | 공통(일반 스크립트): fbReady·toast·store·esc·openModal·**ask**(확인창, 글 칸·빠른 칩), **STATUS·ACT**, 기본 장소·기기·증상(`DEF_LOCS`, `DEF_DEVS`), `cfgOf`, `devOf`, 날짜(`fmtDT`, `daysSince`, `ago`, `ageBadge`), `viewSt`, `reqLine`, **`TIPS`·`tipsFor`**(기기 → 증상 → 먼저 해 볼 것, 없으면 다른 기기의 같은 증상 → 기기 기본 `_`), **`shrinkPhoto`**(긴 변 1280 JPEG, 69만 자 넘으면 더 줄임), **`notify`**(GAS 로 id 만 보냄), CSV 도구 |
@@ -45,7 +45,7 @@ hosts/{uid}          이 기기가 넣은 PIN → pin 과 같으면 처리자(ST
 adm / aadm           데이터 없음. 처리자 / 관리자만 읽기 → 로그인·관리자 확인용(staff.js whoAmI)
 init / ainit         true = 처음 설정 끝 / 관리자 PIN 정해짐 (누구나 읽기, 관리자만 쓰기)
 규칙에서 관리자만: config 쓰기, init·ainit, PIN 바꾸기, reqs·logs·photos 지우기(삭제)
-config               {locs:'줄바꿈 목록', devs:{키:{l,i,o,s:'증상|증상'}}, names:'정보담당,기사님', auto:3, gas:'GAS 웹앱 주소', school, migAt?, at}
+config               {locs:'줄바꿈 목록 — # 학급 / # 특별실 / # 일반실 같은 #줄은 묶음 제목(없으면 guessLocGroup 으로 이름 보고 나눔)', devs:{키:{l,i,o,s:'증상|증상'}}, names:'정보담당,기사님', auto:3, gas:'GAS 웹앱 주소', school, migAt?, at}
 seq                  마지막 접수번호. 선생님은 +1 만(트랜잭션), 처리자는 아무 값(이관 때 +N)
 reqs/{id}            {no, loc, locD?, dev, sym('증상 · 증상'), txt?, urg, name, by(uid|'legacy'), at, up, st,
                       seen?, seenBy?, plan?('YYYY-MM-DD'), res?, resBy?, resAt?, why?, ph, fph?, re?, cAt?, old?(이관 원래 표기), mig?}

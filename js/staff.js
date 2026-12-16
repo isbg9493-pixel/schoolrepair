@@ -1,8 +1,10 @@
 /**
  * 처리자 화면 (staff.html) — 업무담당·업체 기사가 함께 쓴다
  *
- * 로그인: 공용 PIN + 처리자 이름(기록에 남길 이름). PIN 은 secret/pin(아무도 못 읽음)에 있고,
- *        hosts/{내 uid} 에 넣은 PIN 이 같을 때만 규칙이 처리자로 인정한다(adsvote 와 같은 방식).
+ * 로그인: PIN + 처리자 이름(기록에 남길 이름). PIN 은 두 가지 — 아무도 못 읽음
+ *        secret/pin  = 처리자 PIN(기사님): 처리 대기·전체 기록만
+ *        secret/apin = 관리자 PIN(업무담당): + ⚙️ 설정·삭제·구글설문 가져오기·PIN 바꾸기
+ *        hosts/{내 uid} 에 넣은 값이 둘 중 무엇과 같은지로 규칙이 인정한다. 화면은 aadm 읽기로 관리자인지 안다.
  *        PIN 을 바꾸면 다른 기기의 hosts 값이 달라져 저절로 로그아웃된다.
  *        처음(init 없음)이면 'PIN 정하기' 화면 → 기본 장소·기기·증상 채우기 → 기존 구글설문 가져오기 권유.
  *
@@ -16,9 +18,11 @@
  */
 'use strict';
 
-var RULES_VER = 'r20261216a';     // database.rules.json 맨 끝 _rv 와 같은 글자 (규칙을 바꾸면 둘 다 올린다)
+var RULES_VER = 'r20261216b';     // database.rules.json 맨 끝 _rv 와 같은 글자 (규칙을 바꾸면 둘 다 올린다)
 var S = {
   cfg: cfgOf(null), cfgRaw: null, reqs: {}, loaded: false,
+  admin: false,        // 관리자 PIN 으로 들어왔나(⚙️ 설정·삭제·가져오기). 규칙도 같은 기준으로 막는다
+  ainit: true,         // 관리자 PIN 이 정해져 있나(예전 '공용 PIN 하나' 시절에서 넘어올 때 false)
   me: store('rp_me') || '', tab: 'board', filter: 'open',
   find: '', fst: 'all', fper: 'all', autoDone: false, offs: [],
   goId: new URLSearchParams(location.search).get('id') || ''    // 텔레그램 링크(?id=)로 들어오면 그 요청을 바로 연다
@@ -29,8 +33,15 @@ fbReady.then(start, fbFail);
 function start() {
   FB.get('init').then(function (init) {
     if (!init) return firstSetup();
-    return FB.get('adm').then(enter, function () { loginScreen(); });
+    return FB.get('adm').then(function () { return whoAmI().then(enter); }, function () { loginScreen(); });
   }).catch(function (e) { fbFail(e); });
+}
+/** 관리자 PIN 으로 들어왔는지(aadm 이 읽히면 관리자) + 관리자 PIN 이 정해졌는지 */
+function whoAmI() {
+  return Promise.all([
+    FB.get('aadm').then(function () { return true; }, function () { return false; }),
+    FB.get('ainit').then(function (v) { return !!v; }, function () { return true; })
+  ]).then(function (r) { S.admin = r[0]; S.ainit = r[1]; });
 }
 
 /* ────────────────────────────── 로그인 ────────────────────────────── */
@@ -42,12 +53,12 @@ function loginScreen(msg) {
     $('main').innerHTML =
       '<section class="card login fadein">' +
         '<div class="login-ico">🧰</div><h2>수리 처리판</h2>' +
-        '<p class="muted">업무담당·업체 기사님용이에요. 공용 PIN을 넣어 주세요.</p>' +
+        '<p class="muted">업무담당·업체 기사님용이에요. 받은 PIN을 넣어 주세요.</p>' +
         (msg ? '<div class="note warn">' + esc(msg) + '</div>' : '') +
         '<div class="fld"><div class="lbl">누구세요?</div><div class="chips" id="lgNames">' +
           names.map(function (n) { return '<button type="button" class="chip' + (n === S.me ? ' on' : '') + '" data-n="' + esc(n) + '">' + esc(n) + '</button>'; }).join('') +
         '</div></div>' +
-        '<div class="fld"><div class="lbl">PIN</div><input id="lgPin" type="password" inputmode="text" autocomplete="current-password" maxlength="30" placeholder="공용 PIN"></div>' +
+        '<div class="fld"><div class="lbl">PIN</div><input id="lgPin" type="password" inputmode="text" autocomplete="current-password" maxlength="30" placeholder="PIN"></div>' +
         '<button type="button" class="btn main big wide" id="lgGo">들어가기</button>' +
       '</section>';
     var who = names.indexOf(S.me) >= 0 ? S.me : '';
@@ -60,7 +71,7 @@ function loginScreen(msg) {
       if (!who) return toast('이름을 먼저 골라 주세요.');
       if (!pin) return toast('PIN을 넣어 주세요.');
       var b = this; b.disabled = true;
-      FB.set('hosts/' + FB.uid, pin).then(function () { return FB.get('adm'); }).then(function () {
+      FB.set('hosts/' + FB.uid, pin).then(function () { return FB.get('adm'); }).then(whoAmI).then(function () {
         S.me = who; store('rp_me', who); enter();
       }).catch(function () {
         b.disabled = false; $('lgPin').value = ''; $('lgPin').classList.add('shake');
@@ -75,27 +86,27 @@ function firstSetup() {
   $('main').innerHTML =
     '<section class="card login fadein">' +
       '<div class="login-ico">🔑</div><h2>처음 설정</h2>' +
-      '<p class="muted">처리자(업무담당·기사님)가 함께 쓸 <b>공용 PIN</b>을 정해 주세요. 6자 이상, 숫자와 글자를 섞으면 더 안전해요.</p>' +
+      '<p class="muted">PIN을 두 개 정해요. 6자 이상, 숫자와 글자를 섞으면 더 안전해요. 두 PIN은 서로 달라야 해요.</p>' +
       '<div class="fld"><div class="lbl">학교 이름 <small>선택</small></div><input id="fsSchool" maxlength="40" placeholder="예: 한려초"></div>' +
-      '<div class="fld"><div class="lbl">공용 PIN</div><input id="fsPin" type="password" maxlength="30" autocomplete="new-password" placeholder="6자 이상"></div>' +
-      '<div class="fld"><div class="lbl">한 번 더</div><input id="fsPin2" type="password" maxlength="30" autocomplete="new-password"></div>' +
+      '<div class="fld"><div class="lbl">👑 관리자 PIN <small>업무담당만 · 설정·삭제 가능</small></div><input id="fsApin" type="password" maxlength="30" autocomplete="new-password" placeholder="6자 이상"></div>' +
+      '<div class="fld"><div class="lbl">🧰 처리자 PIN <small>기사님께 알려 줄 PIN · 처리만 가능</small></div><input id="fsPin" type="password" maxlength="30" autocomplete="new-password" placeholder="6자 이상"></div>' +
       '<div class="fld"><div class="lbl">처리자 이름 <small>쉼표로 나눠요</small></div><input id="fsNames" maxlength="200" value="' + esc(DEF_NAMES) + '"></div>' +
       '<button type="button" class="btn main big wide" id="fsGo">시작하기</button>' +
-      '<p class="hint">PIN을 잊으면 Firebase 콘솔 → Realtime Database → 데이터에서 <code>secret</code>의 <code>pin</code>을 지우고, <code>init</code>도 지운 뒤 다시 정하면 돼요.</p>' +
+      '<p class="hint">관리자 PIN을 잊으면 Firebase 콘솔 → Realtime Database → 데이터에서 <code>secret</code>, <code>init</code>, <code>ainit</code>을 지우고 다시 정하면 돼요. 요청 기록은 그대로예요.</p>' +
     '</section>';
   $('fsGo').onclick = function () {
-    var pin = $('fsPin').value.trim(), pin2 = $('fsPin2').value.trim();
+    var apin = $('fsApin').value.trim(), pin = $('fsPin').value.trim();
     var names = $('fsNames').value.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
-    if (pin.length < 6) return toast('PIN은 6자 이상이에요.');
-    if (pin !== pin2) return toast('두 PIN이 달라요.');
+    if (apin.length < 6 || pin.length < 6) return toast('PIN은 둘 다 6자 이상이에요.');
+    if (apin === pin) return toast('관리자 PIN과 처리자 PIN은 달라야 해요.');
     if (!names.length) return toast('처리자 이름을 하나 이상 적어 주세요.');
     var b = this; b.disabled = true;
-    var up = {}; up['secret/pin'] = pin; up['hosts/' + FB.uid] = pin;
+    var up = {}; up['secret/pin'] = pin; up['secret/apin'] = apin; up['hosts/' + FB.uid] = apin;
     FB.update('', up).then(function () {
       var cfg = { locs: DEF_LOCS, devs: DEF_DEVS, names: names.join(','), auto: DEF_AUTO, gas: '', school: $('fsSchool').value.trim().slice(0, 40), at: FB.now() };
-      return FB.update('', { init: true, config: cfg });
+      return FB.update('', { init: true, ainit: true, config: cfg });
     }).then(function () {
-      S.me = names[0]; store('rp_me', S.me);
+      S.me = names[0]; store('rp_me', S.me); S.admin = true; S.ainit = true;
       toast('준비됐어요! ⚙️ 설정에서 기존 구글설문 데이터를 가져올 수 있어요.', 5000);
       enter(); S.tab = 'set'; render();
     }).catch(function (e) {
@@ -105,15 +116,41 @@ function firstSetup() {
   };
 }
 
+/** 예전(공용 PIN 하나) → 관리자 PIN 따로 정하기. 처리자로 들어온 사람만 처음 한 번 정할 수 있다(규칙) */
+function setAdminPin() {
+  var md = openModal('<h3>👑 관리자 PIN 정하기</h3>' +
+    '<p class="muted">지금 쓰는 PIN은 <b>처리자 PIN</b>(기사님용)으로 남아요. 관리자 PIN으로 들어온 기기만 ⚙️ 설정·삭제를 할 수 있어요. 지금 PIN과 달라야 해요.</p>' +
+    '<input id="apA" type="password" maxlength="30" autocomplete="new-password" placeholder="관리자 PIN (6자 이상)"><div style="height:8px"></div>' +
+    '<input id="apB" type="password" maxlength="30" autocomplete="new-password" placeholder="한 번 더">' +
+    '<div class="row end"><button type="button" class="btn ghost" id="apNo">나중에</button><button type="button" class="btn main" id="apOk">정하기</button></div>');
+  md.el.querySelector('#apNo').onclick = md.close;
+  md.el.querySelector('#apOk').onclick = function () {
+    var a = md.el.querySelector('#apA').value.trim(), b2 = md.el.querySelector('#apB').value.trim();
+    if (a.length < 6) return toast('6자 이상이에요.');
+    if (a !== b2) return toast('두 PIN이 달라요.');
+    FB.set('secret/apin', a).then(function () { return FB.set('hosts/' + FB.uid, a); })
+      .then(function () { return FB.set('ainit', true); })
+      .then(whoAmI).then(function () { md.close(); toast('관리자 PIN을 정했어요. 이 기기는 관리자예요 👑', 5000); enter(); })
+      .catch(function (e) {
+        console.error(e);
+        toast(/permission/i.test(String(e.code || e.message)) ? '정할 수 없어요. 지금 처리자 PIN과 같거나, 이미 관리자 PIN이 있어요.' : '저장하지 못했어요: ' + (e.code || e.message), 5000);
+      });
+  };
+}
+
 /* ────────────────────────────── 들어가기 ────────────────────────────── */
+function whoLine() { return (S.admin ? '👑 ' : '') + S.me + (S.cfg.school ? ' · ' + S.cfg.school : ''); }
 function enter() {
-  if (S.cfg.names.indexOf(S.me) < 0 && !S.me) S.me = S.cfg.names[0] || '처리자';
-  $('who').textContent = S.me + (S.cfg.school ? ' · ' + S.cfg.school : '');
+  if (!S.me) S.me = S.cfg.names[0] || '처리자';
+  $('who').textContent = whoLine();
   $('tabs').classList.remove('hidden'); $('btnOut').classList.remove('hidden');
+  /* ⚙️ 설정은 관리자만 (기사님 화면엔 탭 자체가 없음 — 규칙도 config 쓰기를 관리자만 허용) */
+  var setTab = document.querySelector('#tabs [data-tab=set]'); if (setTab) setTab.classList.toggle('hidden', !S.admin);
+  if (!S.admin && S.tab === 'set') S.tab = 'board';
   S.offs.forEach(function (f) { try { f(); } catch (e) {} }); S.offs = [];
   S.offs.push(FB.on('config', function (c) {
     S.cfgRaw = c || {}; S.cfg = cfgOf(c);
-    $('who').textContent = S.me + (S.cfg.school ? ' · ' + S.cfg.school : '');
+    $('who').textContent = whoLine();
     if (S.tab !== 'set') render();
   }));
   S.offs.push(FB.on('reqs', function (v) {
@@ -137,7 +174,7 @@ $('btnOut').onclick = function () {
   });
 };
 document.querySelectorAll('#tabs [data-tab]').forEach(function (b) {
-  b.onclick = function () { S.tab = b.dataset.tab; render(); window.scrollTo({ top: 0 }); };
+  b.onclick = function () { if (b.dataset.tab === 'set' && !S.admin) return; S.tab = b.dataset.tab; render(); window.scrollTo({ top: 0 }); };
 });
 
 function arr() { return Object.keys(S.reqs).map(function (id) { return S.reqs[id]; }); }
@@ -165,7 +202,7 @@ function render(soft) {
   var n = $('nOpen'); n.textContent = open.length; n.classList.toggle('hidden', !open.length);
   if (S.tab === 'board') renderBoard();
   else if (S.tab === 'all') { if (soft && $('hList')) drawHist(); else renderAll(); }
-  else if (!soft) renderSet();
+  else if (!soft) { if (S.admin) renderSet(); else { S.tab = 'board'; renderBoard(); } }
 }
 
 /* ────────────────────────────── 📥 처리 대기 ────────────────────────────── */
@@ -198,7 +235,8 @@ function renderBoard() {
       sumBox('✅', '확인 대기', c.done, '', 'done') +
       sumBox('⏰', '7일 넘음', c.old, c.urg ? '급함 ' + c.urg : '', c.old ? 'warn' : '') +
     '</div>' +
-    (S.cfg.migAt ? '' : '<div class="note warn">📦 예전 구글설문 기록(미처리 5건 포함)을 아직 가져오지 않았어요. <button type="button" class="btn sm acc" id="bMig">지금 가져오기</button></div>') +
+    (!S.ainit ? '<div class="note warn">👑 관리자 PIN을 아직 안 정했어요. 지금 PIN은 기사님과 같이 쓰는 처리자 PIN이에요. <button type="button" class="btn sm acc" id="bApin">관리자 PIN 정하기</button></div>' : '') +
+    (S.admin && !S.cfg.migAt ? '<div class="note warn">📦 예전 구글설문 기록(미처리 5건 포함)을 아직 가져오지 않았어요. <button type="button" class="btn sm acc" id="bMig">지금 가져오기</button></div>' : '') +
     '<div class="chips sm">' + FILTERS.map(function (f) {
       return '<button type="button" class="chip' + (S.filter === f[0] ? ' on' : '') + '" data-f="' + f[0] + '">' + f[1] + '</button>';
     }).join('') + '</div>' +
@@ -206,6 +244,7 @@ function renderBoard() {
       : '<div class="empty"><b>🎉</b>' + (S.filter === 'open' ? '밀린 요청이 없어요!' : '이 상태의 요청이 없어요.') + '</div>');
   $('main').querySelectorAll('[data-f]').forEach(function (b) { b.onclick = function () { S.filter = b.dataset.f; renderBoard(); }; });
   var bm = $('bMig'); if (bm) bm.onclick = migrate;
+  var ba = $('bApin'); if (ba) ba.onclick = setAdminPin;
   $('main').querySelectorAll('[data-id]').forEach(function (b) { b.onclick = function () { openDetail(b.dataset.id); }; });
   $('main').querySelectorAll('[data-sum]').forEach(function (b) {
     b.onclick = function () { var k = b.dataset.sum; S.filter = (k === 'warn' || !k) ? 'open' : k; renderBoard(); };
@@ -289,7 +328,7 @@ function openDetail(id) {
     }
     A.push(['memo', '📝 메모', 'ghost']);
     A.push(['edit', '✏️ 고치기', 'ghost']);
-    A.push(['del', '🗑 삭제', 'ghost']);
+    if (S.admin) A.push(['del', '🗑 삭제', 'ghost']);
     var act = md.el.querySelector('#dAct');
     act.innerHTML = A.map(function (a) { return '<button type="button" class="btn ' + a[2] + '" data-a="' + a[0] + '">' + a[1] + '</button>'; }).join('');
     act.querySelectorAll('[data-a]').forEach(function (bt) { bt.onclick = function () { doAct(bt.dataset.a, q, md); }; });
@@ -473,7 +512,7 @@ function editForm(q) {
 function renderAll() {
   $('main').innerHTML =
     '<section class="card filt">' +
-      (S.cfg.migAt ? '' : '<div class="note warn">📦 예전 구글설문 기록을 아직 가져오지 않았어요. <button type="button" class="btn sm acc" id="hMig">지금 가져오기</button></div>') +
+      (S.admin && !S.cfg.migAt ? '<div class="note warn">📦 예전 구글설문 기록을 아직 가져오지 않았어요. <button type="button" class="btn sm acc" id="hMig">지금 가져오기</button></div>' : '') +
       '<div class="find-row"><input id="hFind" type="search" enterkeyhint="search" placeholder="장소, 증상, 이름, 조치 내용, 번호" value="' + esc(S.find) + '">' +
       '<button type="button" class="btn main" id="hGo">🔎 찾기</button></div>' +
       '<div class="row">' +
@@ -571,9 +610,13 @@ function renderSet() {
     '</section>' +
 
     '<section class="card set">' +
-      '<h2>🔑 공용 PIN 바꾸기</h2><p class="muted">바꾸면 다른 기기(기사님 휴대폰 포함)는 모두 로그아웃돼요. 새 PIN을 꼭 따로 알려 주세요.</p>' +
-      '<div class="row"><input id="sPin" type="password" maxlength="30" autocomplete="new-password" placeholder="새 PIN (6자 이상)" style="flex:1;min-width:160px"><input id="sPin2" type="password" maxlength="30" autocomplete="new-password" placeholder="한 번 더" style="flex:1;min-width:160px"></div>' +
-      '<div class="row"><button type="button" class="btn danger" id="sPinSave">PIN 바꾸기</button></div>' +
+      '<h2>🔑 PIN 바꾸기</h2>' +
+      '<p class="muted"><b>🧰 처리자 PIN</b>(기사님용) — 바꾸면 처리자 PIN으로 들어온 기기는 모두 로그아웃돼요. 새 PIN을 기사님께 알려 주세요.</p>' +
+      '<div class="row"><input id="sPin" type="password" maxlength="30" autocomplete="new-password" placeholder="새 처리자 PIN (6자 이상)" style="flex:1;min-width:160px"><input id="sPin2" type="password" maxlength="30" autocomplete="new-password" placeholder="한 번 더" style="flex:1;min-width:160px"></div>' +
+      '<div class="row"><button type="button" class="btn danger" id="sPinSave">처리자 PIN 바꾸기</button></div>' +
+      '<p class="muted" style="margin-top:8px"><b>👑 관리자 PIN</b> — 설정·삭제를 할 수 있는 PIN이에요. 처리자 PIN과 달라야 해요.</p>' +
+      '<div class="row"><input id="sApin" type="password" maxlength="30" autocomplete="new-password" placeholder="새 관리자 PIN (6자 이상)" style="flex:1;min-width:160px"><input id="sApin2" type="password" maxlength="30" autocomplete="new-password" placeholder="한 번 더" style="flex:1;min-width:160px"></div>' +
+      '<div class="row"><button type="button" class="btn danger" id="sApinSave">관리자 PIN 바꾸기</button></div>' +
     '</section>' +
 
     '<section class="card set">' +
@@ -671,10 +714,21 @@ function renderSet() {
     var p = $('sPin').value.trim(), p2 = $('sPin2').value.trim();
     if (p.length < 6) return toast('PIN은 6자 이상이에요.');
     if (p !== p2) return toast('두 PIN이 달라요.');
-    ask('PIN을 바꿀까요?', '다른 기기는 모두 로그아웃돼요.', { ok: '바꾸기', danger: true }).then(function (ok) {
+    ask('처리자 PIN을 바꿀까요?', '처리자 PIN으로 들어온 기기(기사님 휴대폰)는 로그아웃돼요. 관리자인 이 기기는 그대로예요.', { ok: '바꾸기', danger: true }).then(function (ok) {
       if (!ok) return;
-      var up = {}; up['secret/pin'] = p; up['hosts/' + FB.uid] = p;
-      FB.update('', up).then(function () { $('sPin').value = ''; $('sPin2').value = ''; toast('PIN을 바꿨어요. 기사님께 새 PIN을 알려 주세요.', 5000); }, setErr);
+      FB.set('secret/pin', p).then(function () { $('sPin').value = ''; $('sPin2').value = ''; toast('처리자 PIN을 바꿨어요. 기사님께 새 PIN을 알려 주세요.', 5000); },
+        function (e) { toast(/permission/i.test(String(e.code || e.message)) ? '관리자 PIN과 같으면 안 돼요.' : '저장하지 못했어요: ' + (e.code || e.message), 5000); });
+    });
+  };
+  $('sApinSave').onclick = function () {
+    var p = $('sApin').value.trim(), p2 = $('sApin2').value.trim();
+    if (p.length < 6) return toast('PIN은 6자 이상이에요.');
+    if (p !== p2) return toast('두 PIN이 달라요.');
+    ask('관리자 PIN을 바꿀까요?', '다른 관리자 기기는 로그아웃돼요. 이 기기는 새 PIN으로 그대로 있어요.', { ok: '바꾸기', danger: true }).then(function (ok) {
+      if (!ok) return;
+      var up = {}; up['secret/apin'] = p; up['hosts/' + FB.uid] = p;
+      FB.update('', up).then(function () { $('sApin').value = ''; $('sApin2').value = ''; toast('관리자 PIN을 바꿨어요. 잊지 않게 적어 두세요.', 5000); },
+        function (e) { toast(/permission/i.test(String(e.code || e.message)) ? '처리자 PIN과 같으면 안 돼요.' : '저장하지 못했어요: ' + (e.code || e.message), 5000); });
     });
   };
 

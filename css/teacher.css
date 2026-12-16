@@ -27,3 +27,28 @@
 .find-row{display:flex;gap:8px}
 .find-row input{flex:1;min-width:0}
 .find-row .btn{flex:0 0 auto}
+
+/* 요청서 2단(PC): 왼쪽 장소·기기·증상 / 오른쪽 요약·사진·급함·이름·보내기(따라 내려옴) */
+.w-grid{display:flex;flex-direction:column;gap:14px}
+.w-main,.w-side{display:flex;flex-direction:column;gap:14px;min-width:0}
+.w-sum{display:none}
+.sum-r{display:flex;gap:10px;padding:8px 0;border-bottom:1px dashed var(--line);font-size:15px}
+.sum-r:last-child{border-bottom:0}
+.sum-r span{flex:0 0 44px;color:var(--sub);font-weight:800}
+.sum-r b{flex:1;font-weight:800;word-break:keep-all}
+.sum-r b i{font-style:normal;color:var(--bad);font-weight:700}
+.sum-r b small{color:var(--sub);font-weight:600}
+.sum-r.ok b{color:var(--ink)}
+@media (min-width:1024px){
+  .w-grid{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:22px;align-items:start}
+  .w-side{position:sticky;top:88px}
+  .w-sum{display:block}
+  #fSend{position:static}
+  .dev-grid{grid-template-columns:repeat(5,1fr)}
+  .dev{min-height:96px;font-size:15px}
+  .dev span{font-size:32px}
+  .chip{font-size:16px}
+  .ph,.ph-add{width:96px;height:96px}
+  .done-card{max-width:720px;margin:0 auto}
+}
+@media (min-width:1280px){ .w-grid{grid-template-columns:minmax(0,1fr) 400px} }

@@ -9,7 +9,7 @@
 | 파일 | 하는 일 |
 |---|---|
 | `index.html` + `js/teacher.js` + `css/teacher.css` | **선생님**. ✍️ 요청하기(장소 → 기기 → 증상 여러 개(고르면 💡 먼저 해 볼 것 — common.js `TIPS`·`tipsFor`, 보낸 뒤 화면에도) → 자세히 → 사진 3장 → 급함 → 이름 → 확인창 → 보내기) · 📋 내 요청(uid 로 찾음, 진행 단계 표시, 완료면 [👍 해결됐어요]/[🔁 아직 안 돼요], 접수면 [요청 취소]) · 🏫 전체 현황(열린 요청 + 🗂️ 지난 기록 찾기 — 🔎 단추·Enter, 많이 나온 장소 칩, 20개씩 더 보기). `?loc=장소` 면 장소를 미리 고름(교실 QR). 같은 장소·기기에 열린 요청이 있으면 ⚠️ 안내(보내기는 막지 않음). 이름은 `rp_name` 에 기억 |
-| `staff.html` + `js/staff.js` + `css/staff.css` | **처리자(업무담당·기사님)**. 공용 PIN + 이름 고르기 로그인. 📥 처리 대기(요약 5칸, 필터, 급함 → 오래된 순, 경과일 배지, 미확인 빨간 점) · 🗂️ 전체 기록(🔎 찾기·상태·기간, CSV 받기) · 이관 전이면 대기판·전체 기록에 📦 가져오기 안내 · ⚙️ 설정(주소·교실 QR 인쇄·텔레그램 GAS 주소·장소·기기/증상·처리자 이름·자동 종결 일수·학교 이름·PIN 바꾸기·📦 구글설문 가져오기·🛡️ 규칙 확인). `?id=` 면 그 요청을 바로 엶(텔레그램 링크) |
+| `staff.html` + `js/staff.js` + `css/staff.css` | **처리자(업무담당·기사님)**. PIN + 이름 고르기 로그인 — 👑 관리자 PIN(설정·삭제·가져오기·PIN 바꾸기) / 🧰 처리자 PIN(기사님, 처리 대기·전체 기록만, ⚙️ 탭 숨김). 관리자 PIN 이 없던 예전 데이터면 대기판에 '관리자 PIN 정하기' 안내(`setAdminPin`). 📥 처리 대기(요약 5칸, 필터, 급함 → 오래된 순, 경과일 배지, 미확인 빨간 점) · 🗂️ 전체 기록(🔎 찾기·상태·기간, CSV 받기) · 이관 전이면 대기판·전체 기록에 📦 가져오기 안내 · ⚙️ 설정(주소·교실 QR 인쇄·텔레그램 GAS 주소·장소·기기/증상·처리자 이름·자동 종결 일수·학교 이름·PIN 바꾸기·📦 구글설문 가져오기·🛡️ 규칙 확인). `?id=` 면 그 요청을 바로 엶(텔레그램 링크) |
 | `setup.html` + `js/setup.js` + `css/setup.css` | 다른 학교 공유용: `#guide` 소개 / `#connect` Firebase 연결 → 처리판 주소 |
 | `js/common.js` | 공통(일반 스크립트): fbReady·toast·store·esc·openModal·**ask**(확인창, 글 칸·빠른 칩), **STATUS·ACT**, 기본 장소·기기·증상(`DEF_LOCS`, `DEF_DEVS`), `cfgOf`, `devOf`, 날짜(`fmtDT`, `daysSince`, `ago`, `ageBadge`), `viewSt`, `reqLine`, **`TIPS`·`tipsFor`**(기기 → 증상 → 먼저 해 볼 것, 없으면 다른 기기의 같은 증상 → 기기 기본 `_`), **`shrinkPhoto`**(긴 변 1280 JPEG, 69만 자 넘으면 더 줄임), **`notify`**(GAS 로 id 만 보냄), CSV 도구 |
 | `js/fb.js` | Firebase 연결(모듈). 다른 파일은 `window.FB` 만 쓴다. 저장 키 `rp_fb`. `FB.onLast(p, n, cb)` = at 순 최근 n개, `FB.key(p)` = push 키만 |
@@ -17,6 +17,8 @@
 | `database.rules.json` | 보안 규칙. **바꾸면 콘솔에 다시 게시** + 맨 끝 `_rv/{버전}` 과 staff.js `RULES_VER` 을 함께 올린다 |
 | `gas/notify.gs` | 텔레그램 중계기(구글 앱스 스크립트). 맨 위에 설치 순서. 토큰은 스크립트 속성에만 |
 | `data/legacy.json` | 2026 구글설문 44건 이관 자료 ← `python3 tools/make-legacy.py tools/legacy-source.txt data/legacy.json` |
+
+**화면 배치**: 1024px 이상은 `.shell` 그리드(왼쪽 사이드바 탭 + 넓은 본문), 선생님 요청서는 2단(`.w-grid` 왼쪽 1~3 / 오른쪽 요약 `drawSum`·4~6·보내기, 따라 내려옴). 그보다 좁으면 위 알약 탭 + 한 줄.
 
 빌드 도구 없음. 고치고 푸시하면 GitHub Pages 에 그대로 올라간다.
 **Pages 는 최대 10분 캐시** → js/css 를 고치면 html 세 개의 `?v=날짜+글자`를 함께 올린다 (예 `20261216a` → `20261216b`).
@@ -37,10 +39,12 @@
 ## 3. Firebase 데이터 구조
 
 ```
-secret/pin           공용 PIN (아무도 못 읽음, 6~30자)
-hosts/{uid}          이 기기가 넣은 PIN → 같으면 처리자. PIN 바꾸면 다른 기기 자동 로그아웃
-adm                  데이터 없음. 처리자만 읽기 → 로그인 확인용
-init                 true = 처음 설정 끝(누구나 읽기)
+secret/pin           🧰 처리자 PIN (기사님, 아무도 못 읽음, 6~30자). 쓰기 = 관리자만(처음 제외)
+secret/apin          👑 관리자 PIN (pin 과 달라야 함). 처음 한 번은 처리자도 정할 수 있음(예전 데이터 넘어오기용)
+hosts/{uid}          이 기기가 넣은 PIN → pin 과 같으면 처리자(STAFF), apin 과 같으면 관리자(ADMIN, 처리자 권한 포함)
+adm / aadm           데이터 없음. 처리자 / 관리자만 읽기 → 로그인·관리자 확인용(staff.js whoAmI)
+init / ainit         true = 처음 설정 끝 / 관리자 PIN 정해짐 (누구나 읽기, 관리자만 쓰기)
+규칙에서 관리자만: config 쓰기, init·ainit, PIN 바꾸기, reqs·logs·photos 지우기(삭제)
 config               {locs:'줄바꿈 목록', devs:{키:{l,i,o,s:'증상|증상'}}, names:'정보담당,기사님', auto:3, gas:'GAS 웹앱 주소', school, migAt?, at}
 seq                  마지막 접수번호. 선생님은 +1 만(트랜잭션), 처리자는 아무 값(이관 때 +N)
 reqs/{id}            {no, loc, locD?, dev, sym('증상 · 증상'), txt?, urg, name, by(uid|'legacy'), at, up, st,

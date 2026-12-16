@@ -87,6 +87,7 @@ function renderWrite() {
   var dev = F.dev ? devOf(cfg, F.dev) : null;
   var syms = dev && dev.s ? dev.s : [];
   $('main').innerHTML =
+    '<div class="w-grid"><div class="w-main">' +
     '<section class="card fld" id="fLoc">' +
       '<div class="lbl"><em>1</em> 어디에서 고장 났나요?</div>' +
       '<div class="chips">' + cfg.locs.map(function (l) {
@@ -109,6 +110,8 @@ function renderWrite() {
       }).join('') + '</div><div id="tipBox"></div>' : '<p class="hint">먼저 기기를 골라 주세요.</p>') +
       '<textarea id="fTxt" rows="3" maxlength="1000" placeholder="더 자세히 (선택) — 언제부터, 어떻게 하면 그런지, 화면에 뜬 글 등">' + esc(F.txt) + '</textarea>' +
     '</section>' +
+    '</div><aside class="w-side">' +
+    '<section class="card w-sum" id="wSum"></section>' +
     '<section class="card fld">' +
       '<div class="lbl"><em>4</em> 사진 <small>선택 · 최대 3장 · 화면에 뜬 오류도 좋아요</small></div>' +
       '<div class="ph-row" id="phRow"></div>' +
@@ -124,11 +127,26 @@ function renderWrite() {
       '<input id="fName" maxlength="20" placeholder="이름 (예: 박광호)" value="' + esc(T.name) + '">' +
       '<p class="hint">이 기기에 기억해 두고, 진행 상황은 <b>📋 내 요청</b>에서 볼 수 있어요.</p>' +
     '</section>' +
-    '<button type="button" class="btn acc big wide" id="fSend">🔧 수리 요청 보내기</button>';
+    '<button type="button" class="btn acc big wide" id="fSend">🔧 수리 요청 보내기</button>' +
+    '</aside></div>';
   bindWrite();
   drawPhotos();
   dupCheck();
   drawTips();
+  drawSum();
+}
+
+/** 오른쪽(PC)·위(휴대폰은 숨김) 요청 요약 — 고를 때마다 바뀐다 */
+function drawSum() {
+  var box = $('wSum'), F = T.F; if (!box) return;
+  var d = F.dev ? devOf(T.cfg, F.dev) : null;
+  var row = function (k, v, ok) { return '<div class="sum-r' + (ok ? ' ok' : '') + '"><span>' + k + '</span><b>' + v + '</b></div>'; };
+  box.innerHTML = '<div class="lbl">📋 요청 내용</div>' +
+    row('장소', F.loc ? esc(F.loc) + (F.locD ? ' <small>' + esc(F.locD) + '</small>' : '') : '<i>골라 주세요</i>', !!F.loc) +
+    row('기기', d ? esc(d.i + ' ' + d.l) : '<i>골라 주세요</i>', !!d) +
+    row('증상', F.syms.length ? esc(F.syms.join(' · ')) : (F.txt.trim() ? '자세히 참고' : '<i>골라 주세요</i>'), !!(F.syms.length || F.txt.trim())) +
+    row('사진', F.photos.length ? F.photos.length + '장' : '없음', true) +
+    row('급함', F.urg ? '🚨 수업에 지장' : '보통', true);
 }
 
 /** 💡 증상에 맞는 '먼저 해 볼 것' — 증상을 고를 때마다 바뀐다 */
@@ -159,18 +177,19 @@ function bindWrite() {
       var s = b.dataset.sym, i = F.syms.indexOf(s);
       if (i >= 0) F.syms.splice(i, 1); else F.syms.push(s);
       b.classList.toggle('on', i < 0);
-      drawTips();
+      drawTips(); drawSum();
     };
   });
   M.querySelectorAll('[data-urg]').forEach(function (b) {
     b.onclick = function () {
       F.urg = b.dataset.urg === '1';
       M.querySelectorAll('[data-urg]').forEach(function (x) { var on = (x.dataset.urg === '1') === F.urg; x.classList.toggle('on', on); x.classList.toggle('hot', on && F.urg); });
+      drawSum();
     };
   });
-  var lf = $('fLocFree'); if (lf) lf.oninput = function () { F.loc = lf.value.trim(); dupCheck(); };
-  $('fLocD').oninput = function () { F.locD = this.value; };
-  $('fTxt').oninput = function () { F.txt = this.value; };
+  var lf = $('fLocFree'); if (lf) lf.oninput = function () { F.loc = lf.value.trim(); dupCheck(); drawSum(); };
+  $('fLocD').oninput = function () { F.locD = this.value; drawSum(); };
+  $('fTxt').oninput = function () { F.txt = this.value; drawSum(); };
   $('fName').oninput = function () { T.name = this.value.trim().slice(0, 20); store('rp_name', T.name); showName(); };
   $('fFile').onchange = function () { addFiles(this.files); this.value = ''; };
   $('fSend').onclick = send;
@@ -192,6 +211,7 @@ function drawPhotos() {
   (F.busy ? '<div class="ph ph-busy">줄이는 중…</div>' : '') +
   (F.photos.length + F.busy < 3 ? '<label class="ph-add" for="fFile"><b>📷</b>사진 넣기</label>' : '');
   row.querySelectorAll('[data-del]').forEach(function (b) { b.onclick = function () { F.photos.splice(+b.dataset.del, 1); drawPhotos(); }; });
+  drawSum();
   row.querySelectorAll('img').forEach(function (im) { im.onclick = function () { zoom(im.src); }; });
 }
 function addFiles(files) {

@@ -19,6 +19,8 @@
  *      APP_URL  = GitHub Pages 주소 (예: https://isbg9493-pixel.github.io/schoolrepair/)  ← 끝에 / 까지
  * 5) 위 함수 고르는 칸에서 findChatId 실행 → 권한 허용 → 실행 로그에 나온 번호를
  *      TG_CHAT = 그 번호   로 스크립트 속성에 추가 (1:1 은 양수, 단톡방은 -100… / 여러 곳이면 쉼표로)
+ *      이름을 붙이면 처리판 '📨 다시 알림'에서 받을 사람을 고를 수 있어요 → TG_CHAT = 정보담당:12345678,기사님:87654321
+ *      (이름은 처리판 ⚙️ 설정의 처리자 이름과 똑같이)
  * 6) checkAll 실행 → 텔레그램에 '연결 확인' 메시지가 오면 성공
  * 7) setupMorning 실행 → 평일 아침 8시 요약 알림 예약
  * 8) 오른쪽 위 배포 → 새 배포 → 유형 '웹 앱' → 실행: 나 / 액세스: 모든 사용자 → 배포
@@ -44,6 +46,7 @@ function doPost(e) {
       send('🔔 <b>시험 알림</b>\n수리 요청 앱과 텔레그램이 잘 연결됐어요.');
       return out('ok');
     }
+    if (ev === 'resend') return out(resend(body, cache));
     if (!/^[A-Za-z0-9_-]{4,40}$/.test(id)) return out('bad id');
     var q = fbGet('reqs/' + id);
     if (!q) return out('no req');
@@ -61,12 +64,38 @@ function doPost(e) {
     return out('error');
   }
 }
+/**
+ * 📨 다시 알림 (처리판 → 관리자만 단추가 보임)
+ * body: {ev:'resend', ids:[요청 id…], to:'기사님'|'정보담당'|'' (빈칸 = 모두)}
+ * - 열린 요청(접수·처리중·보류)만, 한 번에 20건까지, 30초에 한 번
+ * - to 는 TG_CHAT 의 '이름:번호' 이름과 맞춰 찾는다 (예: TG_CHAT = 정보담당:123,기사님:456)
+ */
+function resend(body, cache) {
+  if (cache.get('resend')) return 'too often';
+  var ids = (Array.isArray(body.ids) ? body.ids : []).map(String).filter(function (x) { return /^[A-Za-z0-9_-]{4,40}$/.test(x); }).slice(0, 20);
+  if (!ids.length) return 'no ids';
+  var to = String(body.to || '').trim();
+  if (to && !chatList().some(function (c) { return c.name === to; })) return 'no such name';
+  cache.put('resend', '1', 30);
+  var n = 0;
+  ids.forEach(function (id) {
+    var q = fbGet('reqs/' + id);
+    if (!q || !(q.st === 'new' || q.st === 'prog' || q.st === 'hold')) return;
+    send(reqMsg(q, id, 'resend', null), to);
+    n++;
+    Utilities.sleep(300);                                       // 텔레그램 보내기 간격
+  });
+  return 'ok ' + n;
+}
+
 function doGet() { return out('기기 수리 요청 알림 중계기가 동작 중이에요.'); }
 function out(s) { return ContentService.createTextOutput(s); }
 
 function reqMsg(q, id, ev, logs) {
   var devs = devLabels();
-  var head = ev === 're' ? '🔁 <b>재요청</b> (' + q.re + '번째)' : (q.urg ? '🚨 <b>급한 수리 요청</b>' : '🔧 <b>새 수리 요청</b>');
+  var head = ev === 're' ? '🔁 <b>재요청</b> (' + q.re + '번째)'
+    : ev === 'resend' ? '📨 <b>다시 알림</b> · ' + (ST[q.st] || q.st) + ' · ' + days(q.at, Date.now()) + '일째'
+    : (q.urg ? '🚨 <b>급한 수리 요청</b>' : '🔧 <b>새 수리 요청</b>');
   var s = head + '  #' + q.no + '\n' +
     '📍 ' + h(q.loc) + (q.locD ? ' (' + h(q.locD) + ')' : '') + '\n' +
     (devs[q.dev] || DEV[q.dev] || h(q.dev)) + ' · ' + h(q.sym) + '\n' +
@@ -162,17 +191,27 @@ function devLabels() {
 }
 
 /* ───────── 텔레그램 보내기 ───────── */
-/** TG_CHAT 은 쉼표로 여러 개 가능 (예: 광호 1:1 번호, 기사님 1:1 번호 또는 단톡방 번호) — 하나가 실패해도 나머지는 보낸다 */
-function send(text) {
-  var tok = PROPS.getProperty('TG_TOKEN'), chats = String(PROPS.getProperty('TG_CHAT') || '').split(',').map(function (c) { return c.trim(); }).filter(Boolean);
-  if (!tok || !chats.length) throw new Error('TG_TOKEN / TG_CHAT 스크립트 속성을 넣어 주세요.');
+/** TG_CHAT: 쉼표로 여러 곳. '이름:번호' 로 적으면 다시 알림 때 이름으로 골라 보낼 수 있다
+ *  예) 정보담당:12345678,기사님:87654321   (이름 없이 번호만 써도 됨 — 그러면 '모두'로만 받음) */
+function chatList() {
+  return String(PROPS.getProperty('TG_CHAT') || '').split(',').map(function (c) {
+    c = c.trim(); if (!c) return null;
+    var m = c.match(/^(.+?)\s*:\s*(-?\d+)$/);
+    return m ? { name: m[1].trim(), id: m[2] } : { name: '', id: c };
+  }).filter(Boolean);
+}
+/** to 가 있으면 그 이름에게만, 없으면 모두에게. 하나가 실패해도 나머지는 보낸다 */
+function send(text, to) {
+  var tok = PROPS.getProperty('TG_TOKEN'), chats = chatList();
+  if (to) chats = chats.filter(function (c) { return c.name === to; });
+  if (!tok || !chats.length) throw new Error('TG_TOKEN / TG_CHAT 스크립트 속성을 확인해 주세요' + (to ? ' (' + to + ' 이름이 없어요)' : '') + '.');
   var bad = [];
-  chats.forEach(function (chat) {
+  chats.forEach(function (c) {
     var r = UrlFetchApp.fetch('https://api.telegram.org/bot' + tok + '/sendMessage', {
       method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-      payload: JSON.stringify({ chat_id: chat, text: text, parse_mode: 'HTML', disable_web_page_preview: true })
+      payload: JSON.stringify({ chat_id: c.id, text: text, parse_mode: 'HTML', disable_web_page_preview: true })
     });
-    if (r.getResponseCode() !== 200) bad.push(chat + ': ' + r.getContentText());
+    if (r.getResponseCode() !== 200) bad.push((c.name || c.id) + ': ' + r.getContentText());
   });
   if (bad.length === chats.length) throw new Error('텔레그램 보내기 실패: ' + bad.join(' / '));
   if (bad.length) console.warn('일부 실패: ' + bad.join(' / '));

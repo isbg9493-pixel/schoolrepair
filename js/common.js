@@ -390,6 +390,16 @@ function notify(gas, id, ev) {
   }).then(function () { return true; }, function (e) { console.warn('[notify]', e); return false; });
 }
 
+/** 📨 다시 알림: 고른 열린 요청을 텔레그램으로 다시 보낸다. to = TG_CHAT 의 이름(빈칸이면 모두) */
+function notifyResend(gas, ids, to) {
+  if (!gas) return Promise.resolve(false);
+  return fetch(gas, {
+    method: 'POST', mode: 'no-cors',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ ev: 'resend', ids: ids, to: to || '' })
+  }).then(function () { return true; }, function (e) { console.warn('[notifyResend]', e); return false; });
+}
+
 /** CSV 한 칸 */
 function csvCell(v) { v = String(v == null ? '' : v); return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
 function downloadText(name, text, type) {

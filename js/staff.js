@@ -237,14 +237,16 @@ function renderBoard() {
     '</div>' +
     (!S.ainit ? '<div class="note warn">👑 관리자 PIN을 아직 안 정했어요. 지금 PIN은 기사님과 같이 쓰는 처리자 PIN이에요. <button type="button" class="btn sm acc" id="bApin">관리자 PIN 정하기</button></div>' : '') +
     (S.admin && !S.cfg.migAt ? '<div class="note warn">📦 예전 구글설문 기록(미처리 5건 포함)을 아직 가져오지 않았어요. <button type="button" class="btn sm acc" id="bMig">지금 가져오기</button></div>' : '') +
-    '<div class="chips sm">' + FILTERS.map(function (f) {
+    '<div class="bar-row"><div class="chips sm">' + FILTERS.map(function (f) {
       return '<button type="button" class="chip' + (S.filter === f[0] ? ' on' : '') + '" data-f="' + f[0] + '">' + f[1] + '</button>';
     }).join('') + '</div>' +
+    (S.admin && S.cfg.gas ? '<button type="button" class="btn sm" id="bResend">📨 다시 알림</button>' : '') + '</div>' +
     (list.length ? '<div class="grid">' + list.map(function (q) { return card(q, now); }).join('') + '</div>'
       : '<div class="empty"><b>🎉</b>' + (S.filter === 'open' ? '밀린 요청이 없어요!' : '이 상태의 요청이 없어요.') + '</div>');
   $('main').querySelectorAll('[data-f]').forEach(function (b) { b.onclick = function () { S.filter = b.dataset.f; renderBoard(); }; });
   var bm = $('bMig'); if (bm) bm.onclick = migrate;
   var ba = $('bApin'); if (ba) ba.onclick = setAdminPin;
+  var br = $('bResend'); if (br) br.onclick = function () { resendForm(); };
   $('main').querySelectorAll('[data-id]').forEach(function (b) { b.onclick = function () { openDetail(b.dataset.id); }; });
   $('main').querySelectorAll('[data-sum]').forEach(function (b) {
     b.onclick = function () { var k = b.dataset.sum; S.filter = (k === 'warn' || !k) ? 'open' : k; renderBoard(); };
@@ -328,6 +330,7 @@ function openDetail(id) {
     }
     A.push(['memo', '📝 메모', 'ghost']);
     A.push(['edit', '✏️ 고치기', 'ghost']);
+    if (S.admin && S.cfg.gas && isOpen(st)) A.push(['resend', '📨 다시 알림', 'ghost']);
     if (S.admin) A.push(['del', '🗑 삭제', 'ghost']);
     var act = md.el.querySelector('#dAct');
     act.innerHTML = A.map(function (a) { return '<button type="button" class="btn ' + a[2] + '" data-a="' + a[0] + '">' + a[1] + '</button>'; }).join('');
@@ -421,6 +424,7 @@ function doAct(a, q, md) {
       .then(function (t) { if (t) save(q, {}, { a: 'memo', t: t }, '메모를 남겼어요.'); });
   }
   if (a === 'edit') return editForm(q);
+  if (a === 'resend') return resendForm([q.id]);
   if (a === 'del') {
     return ask('정말 지울까요?', '#' + q.no + ' 요청과 사진·기록이 <b>모두 지워지고 되돌릴 수 없어요</b>. 장난·시험 요청일 때만 지워 주세요.', { ok: '삭제', danger: true }).then(function (ok) {
       if (!ok) return;
@@ -481,6 +485,44 @@ function completeForm(q) {
       md.close(); toast('완료! 선생님이 확인하면 종결돼요' + (S.cfg.auto ? ' (' + S.cfg.auto + '일 뒤 자동 종결)' : '') + '.');
     }, function (e) { b.disabled = false; toast('저장하지 못했어요: ' + (e.code || e.message), 5000); });
   };
+}
+
+/* ── 📨 다시 알림: 늦게 텔레그램에 들어온 사람에게 밀린 요청을 다시 보낸다 (관리자만)
+   받을 사람 이름은 GAS 스크립트 속성 TG_CHAT 의 '이름:번호' 와 같아야 한다. '모두'는 TG_CHAT 전체 */
+function resendForm(pre) {
+  var open = arr().filter(function (q) { return isOpen(q.st); }).sort(function (a, b) { return a.at - b.at; });
+  if (!open.length) return toast('열린 요청이 없어요.');
+  var pick = {}; (pre || open.filter(function (q) { return q.st !== 'hold'; }).map(function (q) { return q.id; })).forEach(function (id) { pick[id] = 1; });
+  var to = S.cfg.names[1] || '';                                  // 보통 두 번째 이름이 기사님
+  var md = openModal('<h3>📨 다시 알림</h3>' +
+    '<p class="muted">고른 요청을 텔레그램으로 다시 보내요. 한 번에 20건까지예요.</p>' +
+    '<div class="fld"><div class="lbl">받을 사람</div><div class="chips" id="rsTo">' +
+      S.cfg.names.map(function (n) { return '<button type="button" class="chip" data-to="' + esc(n) + '">' + esc(n) + '만</button>'; }).join('') +
+      '<button type="button" class="chip" data-to="">모두</button></div>' +
+      '<p class="hint">이름으로 골라 보내려면 GAS 스크립트 속성을 <code>TG_CHAT = ' + esc(S.cfg.names.map(function (n, i) { return n + ':번호' + (i + 1); }).join(',')) + '</code> 처럼 적어 주세요.</p></div>' +
+    '<div class="fld"><div class="lbl">보낼 요청 <small id="rsN"></small> <button type="button" class="btn sm ghost" id="rsAll">모두 고르기</button></div>' +
+      '<div class="rs-list">' + open.map(function (q) {
+        return '<label class="rs-it"><input type="checkbox" data-id="' + esc(q.id) + '"' + (pick[q.id] ? ' checked' : '') + '>' +
+          '<span><b>#' + q.no + '</b> ' + stPill(q.st) + ' ' + esc(q.loc) + ' · ' + reqLine(q, S.cfg) + ' ' + ageBadge(q.at, FB.now()) + '</span></label>';
+      }).join('') + '</div></div>' +
+    '<div class="row end"><button type="button" class="btn ghost" id="rsNo">취소</button><button type="button" class="btn main" id="rsGo">📨 보내기</button></div>');
+  var E = function (x) { return md.el.querySelector(x); };
+  function drawTo() { md.el.querySelectorAll('[data-to]').forEach(function (b) { b.classList.toggle('on', b.dataset.to === to); }); }
+  function cnt() { var n = md.el.querySelectorAll('.rs-it input:checked').length; E('#rsN').textContent = n + '건 고름' + (n > 20 ? ' (20건까지만 가요)' : ''); return n; }
+  md.el.querySelectorAll('[data-to]').forEach(function (b) { b.onclick = function () { to = b.dataset.to; drawTo(); }; });
+  md.el.querySelectorAll('.rs-it input').forEach(function (c) { c.onchange = cnt; });
+  E('#rsAll').onclick = function () { var all = md.el.querySelectorAll('.rs-it input'), on = [].some.call(all, function (c) { return !c.checked; }); all.forEach(function (c) { c.checked = on; }); cnt(); };
+  E('#rsNo').onclick = md.close;
+  E('#rsGo').onclick = function () {
+    var ids = [].map.call(md.el.querySelectorAll('.rs-it input:checked'), function (c) { return c.dataset.id; }).slice(0, 20);
+    if (!ids.length) return toast('보낼 요청을 골라 주세요.');
+    this.disabled = true;
+    notifyResend(S.cfg.gas, ids, to).then(function () {
+      md.close();
+      toast((to ? to + '에게 ' : '모두에게 ') + ids.length + '건을 보냈어요. 안 오면 30초 뒤 다시 하거나 TG_CHAT 이름을 확인해 주세요.', 6000);
+    });
+  };
+  drawTo(); cnt();
 }
 
 /* ── ✏️ 고치기: 장소·기기·급함 (잘못 고른 요청 바로잡기) ── */

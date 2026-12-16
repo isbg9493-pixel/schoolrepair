@@ -1,0 +1,20 @@
+/* 선생님 화면 (index.html) — 휴대폰 한 손, 쉬는 시간 1분 안에 끝나게 */
+.dev-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px}
+.dev{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:84px;padding:8px 6px;border-radius:14px;border:1.5px solid var(--line);background:var(--soft2);font-size:14px;font-weight:800;text-align:center;line-height:1.25}
+.dev span{font-size:28px;line-height:1}
+.dev.on{background:var(--main);border-color:var(--main);color:#fff}
+.fld.dim{opacity:.55}
+.dup-list{margin-top:8px;gap:6px}
+.dup{font-size:14px;line-height:1.5}
+.sec-h{margin:12px 2px 0;font-size:17px}
+.sec-h small{font-weight:700;color:var(--sub);font-size:13px}
+.done-card{text-align:center;align-items:center;display:flex;flex-direction:column;gap:6px;padding:30px 20px}
+.done-ico{font-size:72px}
+.done-card h2{margin:0;font-size:26px}
+.done-no{margin:0;font-size:18px}
+.done-no b{font-size:28px;color:var(--main)}
+.done-card p{margin:4px 0;line-height:1.7}
+.info{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.info p{margin:0;line-height:1.6}
+.info .pre,.pre{white-space:pre-wrap}
+#fSend{position:sticky;bottom:max(12px,env(safe-area-inset-bottom));z-index:30}

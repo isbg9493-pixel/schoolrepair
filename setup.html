@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1c2b4a">
+<title>기기 수리 요청 · 안내 · 우리 학교 연결하기</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🔧</text></svg>">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<link rel="stylesheet" href="css/base.css?v=20261216a">
+<link rel="stylesheet" href="css/setup.css?v=20261216a">
+</head>
+<!-- 다른 선생님·다른 학교용 안내: 각자의 Firebase에 연결하면 요청 기록은 그 Firebase에만 저장된다 -->
+<body>
+<div class="conn" id="conn"></div>
+<main class="s-wrap">
+  <header class="s-head">
+    <div class="s-ico">🔧</div>
+    <p class="s-tag">정보 담당 선생님용 안내</p>
+    <h1>기기 수리 요청<br><span>함께 쓰는 법 · 우리 학교 연결하기</span></h1>
+    <p class="s-lead">구글 설문 + 결과시트 대신 쓰는 <b>학교 기기 고장 접수·처리</b> 웹앱이에요. 선생님은 휴대폰으로 장소·기기·증상을 눌러 요청하고, 업무담당과 업체 기사님은 처리판에서 상태를 바꾸고 조치 결과(사진 포함)를 남겨요. 요청이 <b>택배 배송조회처럼</b> 접수 → 처리중 → 완료 → 확인으로 움직여서 빠지는 요청이 없어요.</p>
+    <ul class="s-facts">
+      <li><span aria-hidden="true">💰</span><b>무료</b> Firebase Spark 요금제로 충분해요 (사진도 줄여서 데이터베이스에 저장)</li>
+      <li><span aria-hidden="true">📨</span><b>알림</b> 새 요청·재요청은 텔레그램 단톡방으로, 평일 아침엔 밀린 요청 요약</li>
+      <li><span aria-hidden="true">🔒</span><b>저장 정보</b> 장소·기기·증상·요청자 이름·사진. 구글 계정은 받지 않아요</li>
+    </ul>
+  </header>
+
+  <nav class="s-tabs" role="tablist">
+    <button type="button" role="tab" data-tab="guide" class="on">📖 앱 소개·사용법</button>
+    <button type="button" role="tab" data-tab="connect">🔥 Firebase 연결하기</button>
+  </nav>
+
+  <section id="tab-guide" class="s-guide">
+    <div class="card">
+      <h2 class="g-h">🔁 요청이 움직이는 길</h2>
+      <div class="g-flow"><span>📥 접수</span><i>→</i><span>🔧 처리중</span><i>→</i><span>✅ 완료</span><i>→</i><span>🔒 종결</span></div>
+      <ul class="g-ul">
+        <li><b>완료</b>는 처리자가 조치 결과를 적어야 누를 수 있어요(사진은 선택).</li>
+        <li><b>종결</b>은 선생님이 [해결됐어요]를 누를 때. 안 누르면 정한 날(기본 3일) 뒤 자동 종결.</li>
+        <li>선생님이 [아직 안 돼요]를 누르면 <b>재요청</b>으로 다시 접수되고 알림이 가요.</li>
+        <li>옆길: <b>⏸️ 보류</b>(부품 주문 등, 사유 필수) · <b>↩️ 반려</b>(중복·대상 아님, 사유 필수) · <b>🚫 취소</b>(선생님이 접수 단계에서).</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h2 class="g-h">🧯 요청이 빠지지 않게 하는 장치</h2>
+      <div class="g-grid">
+        <div class="g-item"><b>⏰ 경과일 배지</b><p>열린 요청마다 며칠째인지. 3일 넘으면 노랑, 7일 넘으면 빨강.</p></div>
+        <div class="g-item"><b>🔴 미확인 점</b><p>아무 처리자도 안 연 요청엔 빨간 점. 열면 선생님 화면에 "👀 담당자가 확인했어요".</p></div>
+        <div class="g-item"><b>⚠️ 같은 고장 안내</b><p>같은 장소·같은 기기에 열린 요청이 있으면 선생님에게 미리 알려 줘요.</p></div>
+        <div class="g-item"><b>📨 아침 요약</b><p>평일 아침 텔레그램으로 밀린 요청을 오래된 순서로 보내요.</p></div>
+      </div>
+    </div>
+    <div class="card">
+      <h2 class="g-h">🧑‍🏫 담당 선생님 준비 (약 20분)</h2>
+      <ol class="g-ol">
+        <li><a href="#connect" data-go="connect">🔥 Firebase 연결하기</a> 탭을 따라 하면 처리판 주소가 나와요.</li>
+        <li>처리판에서 <b>공용 PIN</b>과 처리자 이름(예: 정보담당, 기사님)을 정해요.</li>
+        <li><b>⚙️ 설정</b>에서 장소 목록·기기·증상을 우리 학교에 맞게 고쳐요.</li>
+        <li>텔레그램 알림: 저장소의 <code>gas/notify.gs</code> 맨 위 안내대로 봇을 만들고, 웹 앱 주소를 ⚙️ 설정에 넣어요.</li>
+        <li>선생님용 주소를 메신저로 보내고, ⚙️ 설정 → <b>🖨️ 교실 문에 붙일 QR</b>을 인쇄해 붙여요. QR을 찍으면 장소가 미리 골라져 있어요.</li>
+      </ol>
+    </div>
+    <div class="card">
+      <h2 class="g-h">❓ 자주 묻는 것</h2>
+      <details><summary>선생님이 휴대폰을 바꿨더니 '내 요청'이 비어 있어요</summary><p>요청은 기기마다 따로 기억돼요. 같은 이름으로 낸 요청은 '내 요청' 아래 <b>다른 기기에서 낸 요청</b>으로 보기만 할 수 있어요. 해결 확인은 처리자가 [종결]로 대신 해 주면 돼요.</p></details>
+      <details><summary>PIN을 잊어버렸어요</summary><p>Firebase 콘솔 → Realtime Database → 데이터에서 <code>secret</code>의 <code>pin</code>과 <code>init</code>을 지우고 처리판에서 다시 정하면 돼요. 요청 기록은 그대로예요.</p></details>
+      <details><summary>규칙(보안 규칙)을 다시 넣으라는데요?</summary><p>앱이 업데이트되면 규칙이 바뀔 수 있어요. <a href="#connect" data-go="connect">🔥 연결하기</a> 4단계의 [보안 규칙 복사] → Firebase 콘솔 규칙 탭에 붙여 넣고 게시해 주세요.</p></details>
+    </div>
+    <div class="g-cta"><button class="btn main big" type="button" data-go="connect">🔥 이제 우리 학교 Firebase 연결하기 →</button></div>
+  </section>
+
+  <section id="tab-connect" hidden>
+  <ol class="s-steps">
+    <li class="card">
+      <h2><em>1</em> Firebase 프로젝트 만들기 <small>약 2분</small></h2>
+      <p><a href="https://console.firebase.google.com/" target="_blank" rel="noopener">Firebase 콘솔 ↗</a>에서 <b>프로젝트 만들기</b>를 눌러요. 이름은 <code>repair-학교이름</code>처럼 아무거나 괜찮아요.</p>
+      <p>중간에 나오는 <b>Gemini</b>와 <b>Google 애널리틱스</b>는 꺼도 돼요.</p>
+      <p class="s-tip">💡 학교 구글 계정은 Firebase가 막혀 있는 경우가 많아요. 안 되면 <b>개인 구글 계정</b>으로 해 주세요.</p>
+    </li>
+    <li class="card">
+      <h2><em>2</em> 익명 로그인 켜기 <small>약 1분</small></h2>
+      <p>왼쪽 메뉴 <b>빌드 → Authentication → 시작하기</b> → <b>로그인 방법</b> 탭 → <b>익명</b> → <b>사용 설정</b> 켜고 저장.</p>
+    </li>
+    <li class="card">
+      <h2><em>3</em> Realtime Database 만들기 <small>약 1분</small></h2>
+      <p><b>빌드 → Realtime Database → 데이터베이스 만들기</b> → 위치는 <b>싱가포르(asia-southeast1)</b> → <b>잠금 모드로 시작</b>.</p>
+      <p class="hint">"Firestore"가 아니라 "Realtime Database"예요. 이름이 비슷하니 조심! (Storage는 유료 요금제가 필요해서 쓰지 않아요)</p>
+    </li>
+    <li class="card">
+      <h2><em>4</em> 보안 규칙 붙여 넣기 <small>약 1분</small></h2>
+      <p>Realtime Database 화면의 <b>규칙</b> 탭에서 원래 내용을 모두 지우고, 아래 버튼으로 복사한 규칙을 붙여 넣은 뒤 <b>게시</b>를 눌러요.</p>
+      <div class="row">
+        <button class="btn main" type="button" id="copyRules">📋 보안 규칙 복사</button>
+        <button class="btn ghost" type="button" id="showRules">규칙 내용 보기</button>
+      </div>
+      <pre id="rulesBox" class="s-pre" hidden></pre>
+      <p class="hint">규칙이 하는 일: 선생님은 <b>새 요청</b>과 <b>내 요청의 해결 확인·재요청·취소</b>만 할 수 있어요. 상태 바꾸기·조치 결과·설정은 <b>공용 PIN을 넣은 처리자</b>만. PIN은 누구도 읽을 수 없어요.</p>
+    </li>
+    <li class="card">
+      <h2><em>5</em> 웹 앱 등록하고 설정값 붙여 넣기 <small>약 2분</small></h2>
+      <p>왼쪽 위 <b>⚙️ → 프로젝트 설정</b> → 아래쪽 <b>내 앱</b>에서 <b>&lt;/&gt;</b>(웹) 아이콘 → 별명 아무거나 → <b>앱 등록</b>.</p>
+      <p>화면에 나오는 <code>const firebaseConfig = { … };</code> 부분을 통째로 복사해서 아래에 붙여 넣어요.</p>
+      <label class="lbl" for="cfg">firebaseConfig 붙여 넣기
+        <textarea id="cfg" spellcheck="false" placeholder='const firebaseConfig = {
+  apiKey: "AIza...",
+  authDomain: "....firebaseapp.com",
+  databaseURL: "https://...-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "...",
+  ...
+};'></textarea>
+      </label>
+    </li>
+    <li class="card">
+      <h2><em>6</em> 연결 시험 <small>10초</small></h2>
+      <p>버튼을 누르면 실제로 연결해 보고, 빠진 단계가 있으면 알려 줘요.</p>
+      <button class="btn main big" type="button" id="test">연결 시험하기</button>
+      <div id="result" class="s-result" aria-live="polite"></div>
+    </li>
+    <li class="card">
+      <h2><em>7</em> 처리판에서 PIN 정하기</h2>
+      <p>연결에 성공하면 나오는 <b>처리판</b>에서 공용 PIN과 처리자 이름을 정해요. 기본 장소·기기·증상이 자동으로 채워져요.</p>
+    </li>
+  </ol>
+  </section>
+  <footer class="s-foot hint">기기 수리 요청 · 요청 기록은 선생님 Firebase에만 저장돼요.</footer>
+</main>
+<div id="toast" class="toast hidden"></div>
+<script>window.NO_FB_BOOT = true;</script>
+<script src="js/config.js?v=20261216a"></script>
+<script src="js/common.js?v=20261216a"></script>
+<script>
+/* 탭 바꾸기 — #guide(기본) / #connect */
+(function () {
+  function go(t) {
+    document.querySelectorAll('.s-tabs [data-tab]').forEach(function (b) { b.classList.toggle('on', b.dataset.tab === t); b.setAttribute('aria-selected', b.dataset.tab === t); });
+    document.getElementById('tab-guide').hidden = t !== 'guide';
+    document.getElementById('tab-connect').hidden = t !== 'connect';
+    if (location.hash !== '#' + t) history.replaceState(null, '', '#' + t);
+  }
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-tab],[data-go]'); if (!b) return;
+    e.preventDefault(); go(b.dataset.tab || b.dataset.go); window.scrollTo({ top: document.querySelector('.s-tabs').offsetTop - 8, behavior: 'smooth' });
+  });
+  go(location.hash === '#connect' ? 'connect' : 'guide');
+})();
+</script>
+<script type="module" src="js/setup.js?v=20261216a"></script>
+</body>
+</html>

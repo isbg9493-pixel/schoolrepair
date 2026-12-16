@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1c2b4a">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🔧</text></svg>">
+<link rel="apple-touch-icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><rect width=%22100%22 height=%22100%22 fill=%22%231c2b4a%22/><text x=%2250%22 y=%2268%22 font-size=%2260%22 text-anchor=%22middle%22>🔧</text></svg>">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<link rel="stylesheet" href="css/base.css?v=20261216a">
+<link rel="stylesheet" href="css/teacher.css?v=20261216a">
+<title>기기 수리 요청</title>
+</head>
+<!-- 선생님 화면: 요청하기 · 내 요청(진행 확인·해결 확인·재요청) · 전체 현황 -->
+<body>
+<div class="conn" id="conn">인터넷 연결이 끊겼어요. 다시 연결하는 중…</div>
+<header class="top">
+  <span class="top-ico" aria-hidden="true">🔧</span>
+  <div class="top-t"><b>기기 수리 요청</b><span id="who">선생님 이름을 알려 주세요</span></div>
+  <button type="button" class="btn" id="btnName">이름 바꾸기</button>
+</header>
+<nav class="tabs" role="tablist">
+  <button type="button" data-tab="write" class="on">✍️ 요청하기</button>
+  <button type="button" data-tab="mine">📋 내 요청<span class="n hidden" id="nMine"></span></button>
+  <button type="button" data-tab="all">🏫 전체 현황</button>
+</nav>
+<main class="wrap" id="main"><div class="loading">불러오는 중…</div></main>
+<div id="toast" class="toast hidden"></div>
+<script src="js/config.js?v=20261216a"></script>
+<script src="js/common.js?v=20261216a"></script>
+<script type="module" src="js/fb.js?v=20261216a"></script>
+<script src="js/teacher.js?v=20261216a"></script>
+</body>
+</html>

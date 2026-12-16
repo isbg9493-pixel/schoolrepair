@@ -1,0 +1,181 @@
+/**
+ * 기기 수리 요청 — 텔레그램 알림 중계기 (구글 앱스 스크립트)
+ *
+ * 왜 GAS 를 거치나요?
+ *   봇 토큰을 GitHub Pages 코드에 넣으면 누구나 볼 수 있어요. 토큰은 여기 '스크립트 속성'에만 두고,
+ *   앱은 "몇 번 요청이 들어왔어요(id)"만 알려 줘요. 이 스크립트가 Firebase 에서 그 요청을 직접 읽어
+ *   진짜로 방금 들어온 요청인지 확인한 뒤 텔레그램으로 보내요. (장난 호출은 여기서 걸러짐)
+ *
+ * ───────────── 처음 한 번 설정 (약 10분) ─────────────
+ * 1) 텔레그램에서 @BotFather → /newbot → 봇 이름·아이디 정하기 → 받은 토큰(123456:ABC...)을 복사
+ * 2) 텔레그램 단톡방 만들기(광호 + 기사님) → 방금 만든 봇을 초대 → 방에 아무 글이나 하나 쓰기
+ *    ※ 기사님은 텔레그램 앱 설치 후 이 방에 들어오시면 돼요.
+ * 3) script.google.com → 새 프로젝트 → 이 파일 내용을 통째로 붙여 넣기 → 저장
+ * 4) 왼쪽 ⚙️ 프로젝트 설정 → 맨 아래 '스크립트 속성' → 속성 추가:
+ *      TG_TOKEN = 1)의 봇 토큰
+ *      FB_CODE  = 처리판 ⚙️ 설정 주소의 ?fb= 뒤 글자, 또는 setup 연결 코드 (apiKey.projectId.region)
+ *      APP_URL  = GitHub Pages 주소 (예: https://isbg9493-pixel.github.io/repair/)  ← 끝에 / 까지
+ * 5) 위 함수 고르는 칸에서 findChatId 실행 → 권한 허용 → 실행 로그에 나온 채팅방 번호(-100…)를
+ *      TG_CHAT = 그 번호   로 스크립트 속성에 추가
+ * 6) checkAll 실행 → 텔레그램에 '연결 확인' 메시지가 오면 성공
+ * 7) setupMorning 실행 → 평일 아침 8시 요약 알림 예약
+ * 8) 오른쪽 위 배포 → 새 배포 → 유형 '웹 앱' → 실행: 나 / 액세스: 모든 사용자 → 배포
+ *      → 나온 웹 앱 주소(…/exec)를 처리판 ⚙️ 설정 → 📨 텔레그램 알림 칸에 저장 → [시험 알림 보내기]
+ *    ※ 이 파일을 고친 뒤에는 배포 → 배포 관리 → ✏️ → 버전 '새 버전' → 배포 (주소는 그대로)
+ */
+
+var PROPS = PropertiesService.getScriptProperties();
+var TZ = 'Asia/Seoul';
+var ST = { 'new': '📥 접수', prog: '🔧 처리중', hold: '⏸️ 보류', done: '✅ 완료', closed: '🔒 종결', rej: '↩️ 반려', cancel: '🚫 취소' };
+var DEV = { pc: '💻 컴퓨터', monitor: '🖥️ 모니터', tv: '📺 TV', board: '🧑‍🏫 전자칠판', tab: '📱 노트북·태블릿', print: '🖨️ 프린터·복사기', net: '🌐 인터넷·와이파이', phone: '☎️ 내선전화', sw: '⚙️ 프로그램·설정', etc: '🧰 기타' };
+
+/* ───────── 앱에서 부르는 곳 ───────── */
+function doPost(e) {
+  var body = {};
+  try { body = JSON.parse((e && e.postData && e.postData.contents) || '{}'); } catch (err) { return out('bad json'); }
+  var ev = String(body.ev || 'new'), id = String(body.id || '');
+  var cache = CacheService.getScriptCache();
+  try {
+    if (ev === 'test') {
+      if (cache.get('test')) return out('too often');            // 1분에 한 번만
+      cache.put('test', '1', 60);
+      send('🔔 <b>시험 알림</b>\n수리 요청 앱과 텔레그램이 잘 연결됐어요.');
+      return out('ok');
+    }
+    if (!/^[A-Za-z0-9_-]{4,40}$/.test(id)) return out('bad id');
+    var q = fbGet('reqs/' + id);
+    if (!q) return out('no req');
+    var now = Date.now(), key = 'n_' + id + '_' + ev + '_' + (q.re || 0);
+    if (cache.get(key)) return out('dup');
+    if (ev === 'new' && !(q.st === 'new' && now - q.at < 15 * 60000)) return out('old');
+    if (ev === 're' && !(q.st === 'new' && q.re > 0 && now - (q.up || 0) < 15 * 60000)) return out('old');
+    if (ev !== 'new' && ev !== 're') return out('bad ev');
+    cache.put(key, '1', 21600);
+    var logs = ev === 're' ? fbGet('logs/' + id) : null;
+    send(reqMsg(q, id, ev, logs));
+    return out('ok');
+  } catch (err) {
+    console.error(err);
+    return out('error');
+  }
+}
+function doGet() { return out('기기 수리 요청 알림 중계기가 동작 중이에요.'); }
+function out(s) { return ContentService.createTextOutput(s); }
+
+function reqMsg(q, id, ev, logs) {
+  var devs = devLabels();
+  var head = ev === 're' ? '🔁 <b>재요청</b> (' + q.re + '번째)' : (q.urg ? '🚨 <b>급한 수리 요청</b>' : '🔧 <b>새 수리 요청</b>');
+  var s = head + '  #' + q.no + '\n' +
+    '📍 ' + h(q.loc) + (q.locD ? ' (' + h(q.locD) + ')' : '') + '\n' +
+    (devs[q.dev] || DEV[q.dev] || h(q.dev)) + ' · ' + h(q.sym) + '\n' +
+    (q.txt ? '📝 ' + h(String(q.txt).slice(0, 300)) + '\n' : '') +
+    (q.ph ? '📷 사진 ' + q.ph + '장\n' : '') +
+    '🙋 ' + h(q.name) + ' 선생님';
+  if (ev === 're' && logs) {
+    var last = Object.keys(logs).map(function (k) { return logs[k]; }).filter(function (l) { return l.a === 'reopen'; })
+      .sort(function (a, b) { return b.at - a.at; })[0];
+    if (last && last.t) s += '\n💬 "' + h(String(last.t).slice(0, 300)) + '"';
+  }
+  return s + '\n\n👉 <a href="' + staffUrl(id) + '">처리판에서 열기</a>';
+}
+
+/* ───────── 평일 아침 요약 ───────── */
+function morning() {
+  var dow = Number(Utilities.formatDate(new Date(), TZ, 'u'));   // 1=월 … 7=일
+  if (dow >= 6) return;
+  var all = fbGet('reqs') || {}, devs = devLabels(), now = Date.now();
+  var list = Object.keys(all).map(function (k) { var q = all[k]; q.id = k; return q; });
+  var open = list.filter(function (q) { return q.st === 'new' || q.st === 'prog' || q.st === 'hold'; }).sort(function (a, b) { return a.at - b.at; });
+  var wait = list.filter(function (q) { return q.st === 'done'; }).length;
+  if (!open.length) return;                                      // 밀린 게 없으면 조용히
+  var c = { 'new': 0, prog: 0, hold: 0 };
+  open.forEach(function (q) { c[q.st]++; });
+  var lines = open.slice(0, 15).map(function (q) {
+    var d = days(q.at, now), mark = d >= 7 ? '🔴' : d >= 3 ? '🟡' : '⚪';
+    return mark + ' #' + q.no + ' ' + h(q.loc) + ' · ' + (devs[q.dev] || DEV[q.dev] || h(q.dev)) + ' · ' + (d === 0 ? '오늘' : d + '일째') +
+      ' [' + (ST[q.st] || q.st) + ']' + (q.urg ? ' 🚨' : '') + (q.seen ? '' : ' 👀안봄');
+  });
+  var msg = '🌅 <b>' + Utilities.formatDate(new Date(), TZ, 'M/d') + ' 수리 요청 아침 요약</b>\n' +
+    '열린 요청 <b>' + open.length + '건</b> (접수 ' + c['new'] + ' · 처리중 ' + c.prog + ' · 보류 ' + c.hold + ')' +
+    (wait ? ' / 선생님 확인 대기 ' + wait : '') + '\n\n' + lines.join('\n') +
+    (open.length > 15 ? '\n… 외 ' + (open.length - 15) + '건' : '') +
+    '\n\n👉 <a href="' + staffUrl('') + '">처리판 열기</a>';
+  send(msg);
+}
+function setupMorning() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'morning') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('morning').timeBased().everyDays(1).atHour(8).inTimezone(TZ).create();
+  console.log('평일 아침 8시(서울) 요약을 예약했어요. (토·일은 보내지 않아요)');
+}
+
+/* ───────── 설정 도우미 ───────── */
+function findChatId() {
+  var tok = PROPS.getProperty('TG_TOKEN');
+  if (!tok) throw new Error('스크립트 속성 TG_TOKEN 을 먼저 넣어 주세요.');
+  var r = JSON.parse(UrlFetchApp.fetch('https://api.telegram.org/bot' + tok + '/getUpdates', { muteHttpExceptions: true }).getContentText());
+  var seen = {};
+  (r.result || []).forEach(function (u) {
+    var m = u.message || u.my_chat_member || u.channel_post || {};
+    var c = m.chat; if (c && !seen[c.id]) { seen[c.id] = 1; console.log('채팅방 번호: ' + c.id + '  (' + (c.title || c.username || c.first_name || '') + ', ' + c.type + ')'); }
+  });
+  if (!Object.keys(seen).length) console.log('찾은 방이 없어요. 봇을 단톡방에 초대한 뒤 방에 글을 하나 쓰고 다시 실행해 주세요.');
+}
+function checkAll() {
+  ['TG_TOKEN', 'TG_CHAT', 'FB_CODE', 'APP_URL'].forEach(function (k) { if (!PROPS.getProperty(k)) throw new Error('스크립트 속성 ' + k + ' 이(가) 비었어요.'); });
+  var cfg = fbGet('config') || {};
+  var all = fbGet('reqs') || {};
+  send('✅ <b>연결 확인</b>\nFirebase 읽기 성공 (요청 ' + Object.keys(all).length + '건' + (cfg.school ? ', ' + h(cfg.school) : '') + ')\n👉 <a href="' + staffUrl('') + '">처리판</a>');
+  console.log('텔레그램을 확인해 주세요.');
+}
+
+/* ───────── Firebase 읽기 (익명 로그인 토큰, 50분 보관) ───────── */
+function fbCfg() {
+  var p = String(PROPS.getProperty('FB_CODE') || '').trim().split('.');
+  if (p.length !== 3) throw new Error('FB_CODE 모양이 apiKey.projectId.region 이 아니에요.');
+  var url = p[2] === 'us-central1' ? 'https://' + p[1] + '-default-rtdb.firebaseio.com' : 'https://' + p[1] + '-default-rtdb.' + p[2] + '.firebasedatabase.app';
+  return { key: p[0], url: url };
+}
+function fbToken() {
+  var cache = CacheService.getScriptCache(), t = cache.get('fbtok');
+  if (t) return t;
+  var c = fbCfg();
+  var r = UrlFetchApp.fetch('https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=' + c.key, {
+    method: 'post', contentType: 'application/json', payload: JSON.stringify({ returnSecureToken: true }), muteHttpExceptions: true
+  });
+  var j = JSON.parse(r.getContentText());
+  if (!j.idToken) throw new Error('Firebase 익명 로그인 실패: ' + r.getContentText());
+  cache.put('fbtok', j.idToken, 3000);
+  return j.idToken;
+}
+function fbGet(path) {
+  var c = fbCfg();
+  var r = UrlFetchApp.fetch(c.url + '/' + path + '.json?auth=' + fbToken(), { muteHttpExceptions: true });
+  if (r.getResponseCode() !== 200) throw new Error('Firebase 읽기 실패(' + r.getResponseCode() + '): ' + r.getContentText());
+  return JSON.parse(r.getContentText());
+}
+function devLabels() {
+  var m = {};
+  try { var d = fbGet('config/devs') || {}; Object.keys(d).forEach(function (k) { m[k] = (d[k].i || '') + ' ' + h(d[k].l || k); }); } catch (e) {}
+  return m;
+}
+
+/* ───────── 텔레그램 보내기 ───────── */
+function send(text) {
+  var tok = PROPS.getProperty('TG_TOKEN'), chat = PROPS.getProperty('TG_CHAT');
+  if (!tok || !chat) throw new Error('TG_TOKEN / TG_CHAT 스크립트 속성을 넣어 주세요.');
+  var r = UrlFetchApp.fetch('https://api.telegram.org/bot' + tok + '/sendMessage', {
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    payload: JSON.stringify({ chat_id: chat, text: text, parse_mode: 'HTML', disable_web_page_preview: true })
+  });
+  if (r.getResponseCode() !== 200) throw new Error('텔레그램 보내기 실패: ' + r.getContentText());
+}
+function staffUrl(id) {
+  var base = String(PROPS.getProperty('APP_URL') || '').replace(/\/?$/, '/');
+  var q = '?fb=' + encodeURIComponent(PROPS.getProperty('FB_CODE') || '') + (id ? '&id=' + encodeURIComponent(id) : '');
+  return base + 'staff.html' + q;
+}
+function days(ms, now) {
+  var a = Utilities.formatDate(new Date(ms), TZ, 'yyyy-MM-dd'), b = Utilities.formatDate(new Date(now), TZ, 'yyyy-MM-dd');
+  return Math.round((new Date(b) - new Date(a)) / 86400000);
+}
+function h(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }

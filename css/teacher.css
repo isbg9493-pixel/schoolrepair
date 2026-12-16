@@ -24,3 +24,6 @@
 .tips li{margin:2px 0}
 .tips small{color:#7a5d10;font-size:13px}
 @media (prefers-color-scheme:dark){.tips{background:#3a3016;border-color:#6b5419;color:#ffe3a1}.tips small{color:#e6c56f}}
+.find-row{display:flex;gap:8px}
+.find-row input{flex:1;min-width:0}
+.find-row .btn{flex:0 0 auto}

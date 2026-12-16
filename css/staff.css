@@ -38,3 +38,7 @@
 .dev-ed .de-s{grid-area:s;font-size:14px}
 .dev-ed .de-b{grid-area:b;display:flex;gap:4px}
 #sDevs{display:flex;flex-direction:column;gap:8px}
+.find-row{display:flex;gap:8px}
+.find-row input{flex:1;min-width:0}
+.find-row .btn{flex:0 0 auto}
+.note .btn{margin-left:6px;vertical-align:middle}

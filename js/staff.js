@@ -198,12 +198,14 @@ function renderBoard() {
       sumBox('✅', '확인 대기', c.done, '', 'done') +
       sumBox('⏰', '7일 넘음', c.old, c.urg ? '급함 ' + c.urg : '', c.old ? 'warn' : '') +
     '</div>' +
+    (S.cfg.migAt ? '' : '<div class="note warn">📦 예전 구글설문 기록(미처리 5건 포함)을 아직 가져오지 않았어요. <button type="button" class="btn sm acc" id="bMig">지금 가져오기</button></div>') +
     '<div class="chips sm">' + FILTERS.map(function (f) {
       return '<button type="button" class="chip' + (S.filter === f[0] ? ' on' : '') + '" data-f="' + f[0] + '">' + f[1] + '</button>';
     }).join('') + '</div>' +
     (list.length ? '<div class="grid">' + list.map(function (q) { return card(q, now); }).join('') + '</div>'
       : '<div class="empty"><b>🎉</b>' + (S.filter === 'open' ? '밀린 요청이 없어요!' : '이 상태의 요청이 없어요.') + '</div>');
   $('main').querySelectorAll('[data-f]').forEach(function (b) { b.onclick = function () { S.filter = b.dataset.f; renderBoard(); }; });
+  var bm = $('bMig'); if (bm) bm.onclick = migrate;
   $('main').querySelectorAll('[data-id]').forEach(function (b) { b.onclick = function () { openDetail(b.dataset.id); }; });
   $('main').querySelectorAll('[data-sum]').forEach(function (b) {
     b.onclick = function () { var k = b.dataset.sum; S.filter = (k === 'warn' || !k) ? 'open' : k; renderBoard(); };
@@ -471,7 +473,9 @@ function editForm(q) {
 function renderAll() {
   $('main').innerHTML =
     '<section class="card filt">' +
-      '<input id="hFind" placeholder="🔎 찾기 — 장소, 증상, 이름, 조치 내용, 번호" value="' + esc(S.find) + '">' +
+      (S.cfg.migAt ? '' : '<div class="note warn">📦 예전 구글설문 기록을 아직 가져오지 않았어요. <button type="button" class="btn sm acc" id="hMig">지금 가져오기</button></div>') +
+      '<div class="find-row"><input id="hFind" type="search" enterkeyhint="search" placeholder="장소, 증상, 이름, 조치 내용, 번호" value="' + esc(S.find) + '">' +
+      '<button type="button" class="btn main" id="hGo">🔎 찾기</button></div>' +
       '<div class="row">' +
         '<select id="hSt"><option value="all">모든 상태</option>' + Object.keys(STATUS).map(function (k) { return '<option value="' + k + '"' + (S.fst === k ? ' selected' : '') + '>' + STATUS[k].ico + ' ' + STATUS[k].l + '</option>'; }).join('') + '</select>' +
         '<select id="hPer">' + [['all', '전체 기간'], ['m0', '이번 달'], ['m1', '지난달'], ['d30', '최근 30일'], ['y0', '올해']].map(function (p) { return '<option value="' + p[0] + '"' + (S.fper === p[0] ? ' selected' : '') + '>' + p[1] + '</option>'; }).join('') + '</select>' +
@@ -481,6 +485,9 @@ function renderAll() {
     '</section>' +
     '<div id="hList"></div>';
   $('hFind').oninput = function () { S.find = this.value; drawHist(); };
+  $('hFind').onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); this.blur(); } };
+  $('hGo').onclick = function () { S.find = $('hFind').value; drawHist(); $('hFind').blur(); };
+  var hm = $('hMig'); if (hm) hm.onclick = migrate;
   $('hSt').onchange = function () { S.fst = this.value; drawHist(); };
   $('hPer').onchange = function () { S.fper = this.value; drawHist(); };
   $('hCsv').onclick = csv;

@@ -6,7 +6,7 @@
  *     - 주소 ?loc=5학년%201반 이면 장소를 미리 골라 둔다(교실 문에 붙이는 QR용)
  *  📋 내 요청: 이 기기에서 낸 요청(uid). 완료된 건은 [해결됐어요] / [아직 안 돼요(재요청)], 접수 상태면 [취소]
  *     - 기기를 바꿨거나 기록이 지워져 uid 가 바뀌면 '같은 이름으로 낸 요청'을 보기 전용으로 보여 준다
- *  🏫 전체 현황: 학교 전체 열린 요청(같은 고장을 또 내지 않게)
+ *  🏫 전체 현황: 학교 전체 열린 요청(같은 고장을 또 내지 않게) + 🗂️ 지난 기록 찾기(이관분 포함, 최근 300건)
  *
  * 저장 순서(한 번의 update): reqs/{id} + logs/{id}/{키} + photos/{id}/{키}…  ← 규칙이 '새 요청 주인'을 newData 로 확인
  * 접수번호는 그 전에 seq 트랜잭션으로 받는다(실패하면 번호만 하나 건너뜀).
@@ -75,6 +75,7 @@ function render(soft) {
   if (!window.FB) return;
   if (T.tab === 'write') { if (soft && $('fLoc')) { dupCheck(); return; } if (!T.sending) renderWrite(); }
   else if (T.tab === 'mine') renderMine(mine);
+  else if (soft && $('aPast')) drawAll();
   else renderAll();
 }
 
@@ -420,23 +421,65 @@ function failMsg(e) {
   toast(/permission/i.test(String(e && (e.code || e.message))) ? '이미 상태가 바뀌었어요. 새로고침해 주세요.' : '저장하지 못했어요. 인터넷을 확인해 주세요.', 4500);
 }
 
-/* ────────────────────────────── 🏫 전체 현황 ────────────────────────────── */
+/* ────────────────────────────── 🏫 전체 현황 + 🗂️ 지난 기록 ──────────────────────────────
+   위: 지금 처리 중인 요청(같은 고장 또 내지 않게) / 아래: 지난 기록(구글설문 이관분 포함) 찾기
+   목록이 바뀌면 render(true) → drawAll() 만 다시 그린다(찾기 칸에 치던 글자가 지워지지 않게) */
+T.find = ''; T.pastN = 20;
 function renderAll() {
-  var list = openList().sort(function (a, b) { return a.at - b.at; });
-  var now = FB.now();
-  var recent = Object.keys(T.reqs).map(function (id) { var q = T.reqs[id]; q.id = id; return q; })
-    .filter(function (q) { return (q.st === 'done' || q.st === 'closed') && q.resAt && now - q.resAt < 14 * DAY; })
-    .sort(function (a, b) { return b.resAt - a.resAt; }).slice(0, 10);
   $('main').innerHTML =
-    '<div class="note info">학교 전체에서 <b>처리 중인 요청 ' + list.length + '건</b>이에요. 같은 고장이면 따로 안 내셔도 돼요.</div>' +
-    (list.length ? '<div class="list">' + list.map(function (q) {
-      return '<button type="button" class="rq s-' + q.st + '" data-id="' + esc(q.id) + '">' +
-        '<div class="rq-h"><span class="rq-no">#' + q.no + '</span>' + stPill(q.st) + ageBadge(q.at, now) + (q.urg ? '<span class="urg">🚨 급함</span>' : '') + '</div>' +
-        '<div class="rq-loc">' + esc(q.loc) + '</div><div class="rq-sym">' + reqLine(q, T.cfg) + '</div></button>';
-    }).join('') + '</div>' : '<div class="empty"><b>🎉</b>지금 밀린 수리 요청이 없어요.</div>') +
-    (recent.length ? '<h3 class="sec-h">✅ 최근 2주 처리 완료</h3><div class="list">' + recent.map(function (q) {
-      return '<button type="button" class="rq s-' + viewSt(q, T.cfg) + '" data-id="' + esc(q.id) + '"><div class="rq-h"><span class="rq-no">#' + q.no + '</span>' + stPill(viewSt(q, T.cfg)) +
-        '<span class="muted">' + fmtDate(q.resAt) + '</span></div><div class="rq-loc">' + esc(q.loc) + '</div><div class="rq-sym">' + reqLine(q, T.cfg) + '</div></button>';
-    }).join('') + '</div>' : '');
-  $('main').querySelectorAll('[data-id]').forEach(function (b) { b.onclick = function () { openDetail(b.dataset.id); }; });
+    '<div id="aOpen"></div>' +
+    '<section class="card fld" id="aPastBox">' +
+      '<div class="lbl">🗂️ 지난 기록 찾기 <small>장소·기기·증상·이름·조치 내용·번호</small></div>' +
+      '<div class="find-row"><input id="aFind" type="search" enterkeyhint="search" placeholder="예: 5학년 1반, 프린터, 듀얼모니터" value="' + esc(T.find) + '">' +
+      '<button type="button" class="btn main" id="aGo">🔎 찾기</button></div>' +
+      '<div class="chips sm" id="aQuick"></div>' +
+    '</section>' +
+    '<div id="aPast"></div>';
+  var go = function () { T.find = $('aFind').value.trim(); T.pastN = 20; drawAll(); };
+  $('aGo').onclick = go;
+  $('aFind').onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); go(); this.blur(); } };
+  $('aFind').oninput = function () { if (!this.value) go(); };      // 지우면 바로 전체로
+  drawAll();
+}
+function allArr() { return Object.keys(T.reqs).map(function (id) { var q = T.reqs[id]; q.id = id; return q; }); }
+function drawAll() {
+  var now = FB.now(), all = allArr();
+  var open = all.filter(function (q) { return isOpen(q.st); }).sort(function (a, b) { return a.at - b.at; });
+  $('aOpen').innerHTML =
+    '<div class="note soft">학교 전체에서 <b>처리 중인 요청 ' + open.length + '건</b>이에요. 같은 고장이면 따로 안 내셔도 돼요.</div>' +
+    (open.length ? '<div class="list">' + open.map(function (q) { return miniCard(q, now, true); }).join('') + '</div>'
+      : '<div class="empty"><b>🎉</b>지금 밀린 수리 요청이 없어요.</div>');
+
+  /* 빠른 찾기: 이 기기 이름으로 낸 장소, 없으면 많이 나온 장소 */
+  var cnt = {}; all.forEach(function (q) { cnt[q.loc] = (cnt[q.loc] || 0) + 1; });
+  var tops = Object.keys(cnt).sort(function (a, b) { return cnt[b] - cnt[a]; }).slice(0, 6);
+  $('aQuick').innerHTML = tops.map(function (l) { return '<button type="button" class="chip' + (T.find === l ? ' on' : '') + '" data-q="' + esc(l) + '">' + esc(l) + ' ' + cnt[l] + '</button>'; }).join('');
+  $('aQuick').querySelectorAll('[data-q]').forEach(function (b) {
+    b.onclick = function () { var v = T.find === b.dataset.q ? '' : b.dataset.q; $('aFind').value = v; T.find = v; T.pastN = 20; drawAll(); };
+  });
+
+  var w = T.find.toLowerCase().replace(/^#/, '');
+  var past = all.filter(function (q) {
+    if (!w) return !isOpen(q.st);
+    var d = devOf(T.cfg, q.dev);
+    return [q.no, q.loc, q.locD, d.l, q.sym, q.txt, q.name, q.res, q.resBy, q.why].join(' ').toLowerCase().indexOf(w) >= 0;
+  }).sort(function (a, b) { return b.at - a.at; });
+  var shown = past.slice(0, T.pastN);
+  $('aPast').innerHTML =
+    '<h3 class="sec-h">' + (w ? '🔎 "' + esc(T.find) + '" 찾은 결과 ' + past.length + '건' : '🗂️ 지난 기록 ' + past.length + '건 <small>최근 순</small>') + '</h3>' +
+    (shown.length ? '<div class="list">' + shown.map(function (q) { return miniCard(q, now, false); }).join('') + '</div>'
+      : '<div class="empty"><b>🔎</b>' + (w ? '맞는 기록이 없어요.' : '아직 지난 기록이 없어요.') + '</div>') +
+    (past.length > shown.length ? '<button type="button" class="btn ghost wide" id="aMore">더 보기 (' + (past.length - shown.length) + '건 남음)</button>' : '');
+  var more = $('aMore'); if (more) more.onclick = function () { T.pastN += 30; drawAll(); };
+  $('main').querySelectorAll('#aOpen [data-id], #aPast [data-id]').forEach(function (b) { b.onclick = function () { openDetail(b.dataset.id); }; });
+}
+function miniCard(q, now, openNow) {
+  var st = viewSt(q, T.cfg);
+  return '<button type="button" class="rq s-' + st + '" data-id="' + esc(q.id) + '">' +
+    '<div class="rq-h"><span class="rq-no">#' + q.no + '</span>' + stPill(st) +
+      (openNow ? ageBadge(q.at, now) : '<span class="muted">' + fmtDate(q.at) + (new Date(q.at).getFullYear() !== new Date(now).getFullYear() ? ' (' + new Date(q.at).getFullYear() + ')' : '') + '</span>') +
+      (q.urg && isOpen(st) ? '<span class="urg">🚨 급함</span>' : '') + (q.mig ? '<span class="tag">구글설문</span>' : '') + '</div>' +
+    '<div class="rq-loc">' + esc(q.loc) + '</div><div class="rq-sym">' + reqLine(q, T.cfg) + '</div>' +
+    (q.res && !openNow ? '<div class="rq-f">🔧 ' + esc(q.res.slice(0, 60)) + (q.res.length > 60 ? '…' : '') + '</div>' : '') +
+  '</button>';
 }

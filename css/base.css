@@ -177,7 +177,7 @@ table.tb{width:100%;border-collapse:collapse;font-size:14px}
 .seg button.on.hot{background:var(--acc2);border-color:var(--acc2)}
 .note{border-radius:14px;padding:12px 14px;font-size:15px;line-height:1.6}
 .note.warn{background:#fff6dc;border:1.5px solid #f3d27a;color:#5d4200}
-.note.info{background:var(--soft);border:1.5px solid var(--line)}
+.note.soft{background:var(--soft);border:1.5px solid var(--line)}
 .note.good{background:#e6f6ec;border:1.5px solid #9edcbc;color:#0f5c3c}
 @media (prefers-color-scheme:dark){
   .note.warn{background:#3a3016;border-color:#6b5419;color:#ffe3a1}

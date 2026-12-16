@@ -8,15 +8,17 @@
  *
  * ───────────── 처음 한 번 설정 (약 10분) ─────────────
  * 1) 텔레그램에서 @BotFather → /newbot → 봇 이름·아이디 정하기 → 받은 토큰(123456:ABC...)을 복사
- * 2) 텔레그램 단톡방 만들기(광호 + 기사님) → 방금 만든 봇을 초대 → 방에 아무 글이나 하나 쓰기
- *    ※ 기사님은 텔레그램 앱 설치 후 이 방에 들어오시면 돼요.
+ * 2) 받을 곳 정하기 — 둘 중 하나
+ *    가) 1:1: 텔레그램에서 봇을 찾아 [시작](/start) → 아무 말이나 보내기 (받는 사람마다)
+ *    나) 단톡방: 단톡방에 봇을 초대 → 방에 아무 글이나 하나 쓰기
+ *    ※ 나중에 기사님을 넣을 땐 기사님도 1:1 로 /start 하고 TG_CHAT 에 번호를 쉼표로 덧붙이면 돼요.
  * 3) script.google.com → 새 프로젝트 → 이 파일 내용을 통째로 붙여 넣기 → 저장
  * 4) 왼쪽 ⚙️ 프로젝트 설정 → 맨 아래 '스크립트 속성' → 속성 추가:
  *      TG_TOKEN = 1)의 봇 토큰
  *      FB_CODE  = 처리판 ⚙️ 설정 주소의 ?fb= 뒤 글자, 또는 setup 연결 코드 (apiKey.projectId.region)
  *      APP_URL  = GitHub Pages 주소 (예: https://isbg9493-pixel.github.io/schoolrepair/)  ← 끝에 / 까지
- * 5) 위 함수 고르는 칸에서 findChatId 실행 → 권한 허용 → 실행 로그에 나온 채팅방 번호(-100…)를
- *      TG_CHAT = 그 번호   로 스크립트 속성에 추가
+ * 5) 위 함수 고르는 칸에서 findChatId 실행 → 권한 허용 → 실행 로그에 나온 번호를
+ *      TG_CHAT = 그 번호   로 스크립트 속성에 추가 (1:1 은 양수, 단톡방은 -100… / 여러 곳이면 쉼표로)
  * 6) checkAll 실행 → 텔레그램에 '연결 확인' 메시지가 오면 성공
  * 7) setupMorning 실행 → 평일 아침 8시 요약 알림 예약
  * 8) 오른쪽 위 배포 → 새 배포 → 유형 '웹 앱' → 실행: 나 / 액세스: 모든 사용자 → 배포
@@ -160,14 +162,20 @@ function devLabels() {
 }
 
 /* ───────── 텔레그램 보내기 ───────── */
+/** TG_CHAT 은 쉼표로 여러 개 가능 (예: 광호 1:1 번호, 기사님 1:1 번호 또는 단톡방 번호) — 하나가 실패해도 나머지는 보낸다 */
 function send(text) {
-  var tok = PROPS.getProperty('TG_TOKEN'), chat = PROPS.getProperty('TG_CHAT');
-  if (!tok || !chat) throw new Error('TG_TOKEN / TG_CHAT 스크립트 속성을 넣어 주세요.');
-  var r = UrlFetchApp.fetch('https://api.telegram.org/bot' + tok + '/sendMessage', {
-    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-    payload: JSON.stringify({ chat_id: chat, text: text, parse_mode: 'HTML', disable_web_page_preview: true })
+  var tok = PROPS.getProperty('TG_TOKEN'), chats = String(PROPS.getProperty('TG_CHAT') || '').split(',').map(function (c) { return c.trim(); }).filter(Boolean);
+  if (!tok || !chats.length) throw new Error('TG_TOKEN / TG_CHAT 스크립트 속성을 넣어 주세요.');
+  var bad = [];
+  chats.forEach(function (chat) {
+    var r = UrlFetchApp.fetch('https://api.telegram.org/bot' + tok + '/sendMessage', {
+      method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+      payload: JSON.stringify({ chat_id: chat, text: text, parse_mode: 'HTML', disable_web_page_preview: true })
+    });
+    if (r.getResponseCode() !== 200) bad.push(chat + ': ' + r.getContentText());
   });
-  if (r.getResponseCode() !== 200) throw new Error('텔레그램 보내기 실패: ' + r.getContentText());
+  if (bad.length === chats.length) throw new Error('텔레그램 보내기 실패: ' + bad.join(' / '));
+  if (bad.length) console.warn('일부 실패: ' + bad.join(' / '));
 }
 function staffUrl(id) {
   var base = String(PROPS.getProperty('APP_URL') || '').replace(/\/?$/, '/');

@@ -18,3 +18,9 @@
 .info p{margin:0;line-height:1.6}
 .info .pre,.pre{white-space:pre-wrap}
 #fSend{position:sticky;bottom:max(12px,env(safe-area-inset-bottom));z-index:30}
+.tips{border-radius:14px;padding:12px 14px;background:#fff8e6;border:1.5px solid #f6d98a;color:#4a3700;text-align:left;line-height:1.6;width:100%}
+.tips b{font-size:15px}
+.tips ol{margin:6px 0 4px;padding-left:22px}
+.tips li{margin:2px 0}
+.tips small{color:#7a5d10;font-size:13px}
+@media (prefers-color-scheme:dark){.tips{background:#3a3016;border-color:#6b5419;color:#ffe3a1}.tips small{color:#e6c56f}}

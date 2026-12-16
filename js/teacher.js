@@ -1,7 +1,7 @@
 /**
  * 선생님 화면 (index.html)
  *
- *  ✍️ 요청하기: 장소 → 기기 → 증상(여러 개) → 자세히·사진(선택) → 급함 → 이름 → 보내기
+ *  ✍️ 요청하기: 장소 → 기기 → 증상(여러 개, 고르면 💡 해 볼 것 표시) → 자세히·사진(선택) → 급함 → 이름 → 보내기
  *     - 같은 장소·같은 기기에 열린 요청이 있으면 '이미 접수된 건' 안내(그래도 보낼 수는 있음)
  *     - 주소 ?loc=5학년%201반 이면 장소를 미리 골라 둔다(교실 문에 붙이는 QR용)
  *  📋 내 요청: 이 기기에서 낸 요청(uid). 완료된 건은 [해결됐어요] / [아직 안 돼요(재요청)], 접수 상태면 [취소]
@@ -105,7 +105,7 @@ function renderWrite() {
       '<div class="lbl"><em>3</em> 어떤 증상인가요? <small>여러 개 골라도 돼요</small></div>' +
       (dev ? '<div class="chips">' + syms.map(function (s) {
         return '<button type="button" class="chip' + (F.syms.indexOf(s) >= 0 ? ' on' : '') + '" data-sym="' + esc(s) + '">' + esc(s) + '</button>';
-      }).join('') + '</div>' : '<p class="hint">먼저 기기를 골라 주세요.</p>') +
+      }).join('') + '</div><div id="tipBox"></div>' : '<p class="hint">먼저 기기를 골라 주세요.</p>') +
       '<textarea id="fTxt" rows="3" maxlength="1000" placeholder="더 자세히 (선택) — 언제부터, 어떻게 하면 그런지, 화면에 뜬 글 등">' + esc(F.txt) + '</textarea>' +
     '</section>' +
     '<section class="card fld">' +
@@ -127,6 +127,18 @@ function renderWrite() {
   bindWrite();
   drawPhotos();
   dupCheck();
+  drawTips();
+}
+
+/** 💡 증상에 맞는 '먼저 해 볼 것' — 증상을 고를 때마다 바뀐다 */
+function drawTips() {
+  var box = $('tipBox'), F = T.F; if (!box) return;
+  if (!F.dev) { box.innerHTML = ''; return; }
+  box.innerHTML = tipHtml(tipsFor(F.dev, F.syms), '💡 보내기 전에 해 볼 수 있어요', '해 봐서 해결되면 안 보내셔도 돼요.');
+}
+function tipHtml(list, title, foot) {
+  return '<div class="tips"><b>' + title + '</b><ol>' + list.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ol>' +
+    (foot ? '<small>' + foot + '</small>' : '') + '</div>';
 }
 
 function bindWrite() {
@@ -146,6 +158,7 @@ function bindWrite() {
       var s = b.dataset.sym, i = F.syms.indexOf(s);
       if (i >= 0) F.syms.splice(i, 1); else F.syms.push(s);
       b.classList.toggle('on', i < 0);
+      drawTips();
     };
   });
   M.querySelectorAll('[data-urg]').forEach(function (b) {
@@ -248,6 +261,7 @@ function doSend(name, sym) {
     return FB.update('', up).then(function () { return { id: id, no: no }; });
   }).then(function (res) {
     notify(T.cfg.gas, res.id, 'new');
+    var tips = tipsFor(F.dev, F.syms);
     T.F = newForm(); T.sending = false;
     $('main').innerHTML =
       '<section class="card done-card pop">' +
@@ -255,6 +269,7 @@ function doSend(name, sym) {
         '<h2>요청을 보냈어요!</h2>' +
         '<p class="done-no">접수번호 <b>#' + res.no + '</b></p>' +
         '<p class="muted">담당자에게 바로 알림이 가요. 처리되면 <b>📋 내 요청</b>에 결과가 올라와요.<br>결과를 보고 <b>해결됐어요</b>를 눌러 주시면 마무리돼요.</p>' +
+        tipHtml(tips, '💡 기사님 오시기 전에 해 볼 수 있어요', '이걸로 해결되면 <b>📋 내 요청</b>에서 [요청 취소]를 눌러 주세요. (담당자가 확인하기 전까지 취소할 수 있어요)') +
         '<div class="row" style="justify-content:center"><button type="button" class="btn main" id="goMine">📋 내 요청 보기</button>' +
         '<button type="button" class="btn ghost" id="goMore">✍️ 하나 더 요청하기</button></div>' +
       '</section>';

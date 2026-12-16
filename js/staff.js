@@ -8,7 +8,7 @@
  *
  * 📥 처리 대기: 열린 건(접수·처리중·보류) + 완료(선생님 확인 대기). 급함 → 오래된 순.
  *    카드: 경과일 배지(3일↑ 노랑, 7일↑ 빨강), 처음 보는 건 빨간 점(열면 '처리자 확인' 기록 + 선생님 화면에 👀)
- * 자세히: 처리 시작 · 방문 예정일 · 보류(사유) · ✅ 완료(조치결과 필수, 사진 선택) · 반려(사유) · 메모 · 종결 · 다시 열기 · 고치기 · 삭제
+ * 자세히: (접수 건은 열면 저절로 처리중) · 방문 예정일 · 보류(사유) · ✅ 완료(조치결과 필수, 사진 선택) · 반려(사유) · 메모 · 종결 · 다시 열기 · 고치기 · 삭제
  * 🗂️ 전체 기록: 찾기·상태·기간 → CSV(엑셀) 받기
  * ⚙️ 설정: 장소·기기·증상·처리자 이름·자동 종결·텔레그램(GAS 주소)·PIN·교실 QR·기존 데이터 가져오기·규칙 확인
  *
@@ -238,11 +238,17 @@ function openDetail(id) {
   var now = FB.now(), off = null, offL = null, lastLg = null, ph = { key: '', html: '' };
   var md = openModal('<div id="dBody"></div>', { wide: true, onClose: function () { if (off) off(); if (offL) offL(); } });
   draw();
-  /* 처음 여는 열린 건이면 '처리자 확인' 표시(선생님 화면에 👀) */
-  if (!q.seen && isOpen(q.st)) {
-    var up = {}; up['reqs/' + id + '/seen'] = now; up['reqs/' + id + '/seenBy'] = S.me;
-    up['logs/' + id + '/' + FB.key('logs/' + id)] = { at: now, who: S.me, a: 'seen' };
-    FB.update('', up).catch(function (e) { console.warn('[seen]', e); });
+  /* 접수 상태인 요청을 처리자가 열면 바로 '처리중'으로 (선생님 화면에도 처리중으로 보임).
+     보류 등 다른 열린 건은 처음 열 때 '처리자 확인'만 남긴다 */
+  if (q.st === 'new') {
+    var up = {}; up['reqs/' + id + '/st'] = 'prog'; up['reqs/' + id + '/up'] = now;
+    if (!q.seen) { up['reqs/' + id + '/seen'] = now; up['reqs/' + id + '/seenBy'] = S.me; }
+    up['logs/' + id + '/' + FB.key('logs/' + id)] = { at: now, who: S.me, a: 'prog', t: q.re ? '재요청 확인 → 처리중' : '처리자 확인 → 처리중' };
+    FB.update('', up).catch(function (e) { console.warn('[prog]', e); });
+  } else if (!q.seen && isOpen(q.st)) {
+    var up2 = {}; up2['reqs/' + id + '/seen'] = now; up2['reqs/' + id + '/seenBy'] = S.me;
+    up2['logs/' + id + '/' + FB.key('logs/' + id)] = { at: now, who: S.me, a: 'seen' };
+    FB.update('', up2).catch(function (e) { console.warn('[seen]', e); });
   }
   /* 다른 처리자가 바꾸면 창 안도 따라 바뀌게 */
   off = FB.on('reqs/' + id, function (v) { if (!v) { md.close(); return; } v.id = id; q = v; S.reqs[id] = v; draw(); });

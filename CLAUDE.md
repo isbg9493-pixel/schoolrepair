@@ -8,10 +8,10 @@
 
 | 파일 | 하는 일 |
 |---|---|
-| `index.html` + `js/teacher.js` + `css/teacher.css` | **선생님**. ✍️ 요청하기(장소 → 기기 → 증상 여러 개 → 자세히 → 사진 3장 → 급함 → 이름 → 확인창 → 보내기) · 📋 내 요청(uid 로 찾음, 진행 단계 표시, 완료면 [👍 해결됐어요]/[🔁 아직 안 돼요], 접수면 [요청 취소]) · 🏫 전체 현황(열린 요청 + 최근 2주 완료). `?loc=장소` 면 장소를 미리 고름(교실 QR). 같은 장소·기기에 열린 요청이 있으면 ⚠️ 안내(보내기는 막지 않음). 이름은 `rp_name` 에 기억 |
+| `index.html` + `js/teacher.js` + `css/teacher.css` | **선생님**. ✍️ 요청하기(장소 → 기기 → 증상 여러 개(고르면 💡 먼저 해 볼 것 — common.js `TIPS`·`tipsFor`, 보낸 뒤 화면에도) → 자세히 → 사진 3장 → 급함 → 이름 → 확인창 → 보내기) · 📋 내 요청(uid 로 찾음, 진행 단계 표시, 완료면 [👍 해결됐어요]/[🔁 아직 안 돼요], 접수면 [요청 취소]) · 🏫 전체 현황(열린 요청 + 최근 2주 완료). `?loc=장소` 면 장소를 미리 고름(교실 QR). 같은 장소·기기에 열린 요청이 있으면 ⚠️ 안내(보내기는 막지 않음). 이름은 `rp_name` 에 기억 |
 | `staff.html` + `js/staff.js` + `css/staff.css` | **처리자(업무담당·기사님)**. 공용 PIN + 이름 고르기 로그인. 📥 처리 대기(요약 5칸, 필터, 급함 → 오래된 순, 경과일 배지, 미확인 빨간 점) · 🗂️ 전체 기록(찾기·상태·기간, CSV 받기) · ⚙️ 설정(주소·교실 QR 인쇄·텔레그램 GAS 주소·장소·기기/증상·처리자 이름·자동 종결 일수·학교 이름·PIN 바꾸기·📦 구글설문 가져오기·🛡️ 규칙 확인). `?id=` 면 그 요청을 바로 엶(텔레그램 링크) |
 | `setup.html` + `js/setup.js` + `css/setup.css` | 다른 학교 공유용: `#guide` 소개 / `#connect` Firebase 연결 → 처리판 주소 |
-| `js/common.js` | 공통(일반 스크립트): fbReady·toast·store·esc·openModal·**ask**(확인창, 글 칸·빠른 칩), **STATUS·ACT**, 기본 장소·기기·증상(`DEF_LOCS`, `DEF_DEVS`), `cfgOf`, `devOf`, 날짜(`fmtDT`, `daysSince`, `ago`, `ageBadge`), `viewSt`, `reqLine`, **`shrinkPhoto`**(긴 변 1280 JPEG, 69만 자 넘으면 더 줄임), **`notify`**(GAS 로 id 만 보냄), CSV 도구 |
+| `js/common.js` | 공통(일반 스크립트): fbReady·toast·store·esc·openModal·**ask**(확인창, 글 칸·빠른 칩), **STATUS·ACT**, 기본 장소·기기·증상(`DEF_LOCS`, `DEF_DEVS`), `cfgOf`, `devOf`, 날짜(`fmtDT`, `daysSince`, `ago`, `ageBadge`), `viewSt`, `reqLine`, **`TIPS`·`tipsFor`**(기기 → 증상 → 먼저 해 볼 것, 없으면 다른 기기의 같은 증상 → 기기 기본 `_`), **`shrinkPhoto`**(긴 변 1280 JPEG, 69만 자 넘으면 더 줄임), **`notify`**(GAS 로 id 만 보냄), CSV 도구 |
 | `js/fb.js` | Firebase 연결(모듈). 다른 파일은 `window.FB` 만 쓴다. 저장 키 `rp_fb`. `FB.onLast(p, n, cb)` = at 순 최근 n개, `FB.key(p)` = push 키만 |
 | `js/config.js` | `DEFAULT_FB` 연결 코드 (비밀 아님) |
 | `database.rules.json` | 보안 규칙. **바꾸면 콘솔에 다시 게시** + 맨 끝 `_rv/{버전}` 과 staff.js `RULES_VER` 을 함께 올린다 |
@@ -24,8 +24,8 @@
 ## 2. 상태 흐름
 
 ```
-선생님 보내기 → [new 접수] ──처리자 열람(seen)──┐
-   [new] → [prog 처리중] (▶ 처리 시작 / 📅 방문 예정일을 넣으면 저절로)
+선생님 보내기 → [new 접수]
+   [new] → [prog 처리중]  ← 처리자가 자세히를 열면 저절로(seen 도 함께, 기록 '처리자 확인 → 처리중'). 선생님 취소는 그 전까지만
    [new|prog|hold] → [done 완료]  ← 조치결과 필수, 사진 선택(최대 3장, fph)
    [done] → [closed 종결]  ← 선생님 👍 / 처리자 🔒 / config.auto 일 지나 자동(처리판 열 때)
    [done] → [new] 재요청(re+1, seen 지움, 텔레그램 🔁)  ← 선생님 🔁 아직 안 돼요(사유 필수)

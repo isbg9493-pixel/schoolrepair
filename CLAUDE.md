@@ -1,4 +1,4 @@
-# CLAUDE.md — 기기 수리 요청 (Firebase + GitHub Pages, 저장소 repair)
+# CLAUDE.md — 기기 수리 요청 (Firebase + GitHub Pages, 저장소 schoolrepair)
 
 한려초 정보화기기 고장 접수·처리 웹앱. 예전엔 구글 설문 → 결과시트를 정보담당과 업체 기사가 보고 처리했는데,
 요청이 **택배 배송조회처럼 상태를 갖고 움직이게** 바꿔서 빠지는 요청이 없게 하는 것이 목표.

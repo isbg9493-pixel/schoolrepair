@@ -14,7 +14,7 @@
  * 4) 왼쪽 ⚙️ 프로젝트 설정 → 맨 아래 '스크립트 속성' → 속성 추가:
  *      TG_TOKEN = 1)의 봇 토큰
  *      FB_CODE  = 처리판 ⚙️ 설정 주소의 ?fb= 뒤 글자, 또는 setup 연결 코드 (apiKey.projectId.region)
- *      APP_URL  = GitHub Pages 주소 (예: https://isbg9493-pixel.github.io/repair/)  ← 끝에 / 까지
+ *      APP_URL  = GitHub Pages 주소 (예: https://isbg9493-pixel.github.io/schoolrepair/)  ← 끝에 / 까지
  * 5) 위 함수 고르는 칸에서 findChatId 실행 → 권한 허용 → 실행 로그에 나온 채팅방 번호(-100…)를
  *      TG_CHAT = 그 번호   로 스크립트 속성에 추가
  * 6) checkAll 실행 → 텔레그램에 '연결 확인' 메시지가 오면 성공

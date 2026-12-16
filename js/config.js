@@ -7,4 +7,4 @@
  * 비워 두면: 주소의 ?fb=... → 이 기기에 저장된 값 순서로 찾는다.
  * 이 값은 비밀이 아니다(브라우저에 어차피 보이는 값). 보안은 database.rules.json이 지킨다.
  */
-window.DEFAULT_FB = '';
+window.DEFAULT_FB = 'AIzaSyB8suzDx9adcpuwZp4a3zjKIIFeS1mHOkk.schoolrepair-1f7b4.asia-southeast1';

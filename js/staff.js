@@ -411,7 +411,7 @@ function doAct(a, q, md) {
     return;
   }
   if (a === 'done') return completeForm(q);
-  if (a === 'close') return save(q, { st: 'closed', cAt: now }, { a: 'closed', t: '처리자가 종결' }, '종결했어요.');
+  if (a === 'close') return save(q, { st: 'closed', cAt: now }, { a: 'closed', t: '처리자가 종결' }, '종결했어요.').then(function () { notify(S.cfg.gas, q.id, 'closed'); });
   if (a === 'reopen') {
     return ask('다시 열까요?', '처리중으로 돌아가요.', { input: '까닭 (선택)', max: 300, ok: '다시 열기' }).then(function (why) {
       if (why === null) return;
@@ -482,6 +482,7 @@ function completeForm(q) {
     photos.forEach(function (d) { up['photos/' + q.id + '/' + FB.key('photos/' + q.id)] = { k: 'f', d: d, at: now }; });
     up['logs/' + q.id + '/' + FB.key('logs/' + q.id)] = { at: now, who: S.me, a: 'done', t: res };
     FB.update('', up).then(function () {
+      notify(S.cfg.gas, q.id, 'done');
       md.close(); toast('완료! 선생님이 확인하면 종결돼요' + (S.cfg.auto ? ' (' + S.cfg.auto + '일 뒤 자동 종결)' : '') + '.');
     }, function (e) { b.disabled = false; toast('저장하지 못했어요: ' + (e.code || e.message), 5000); });
   };

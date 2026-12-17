@@ -21,6 +21,7 @@
  *      TG_CHAT = 그 번호   로 스크립트 속성에 추가 (1:1 은 양수, 단톡방은 -100… / 여러 곳이면 쉼표로)
  *      이름을 붙이면 처리판 '📨 다시 알림'에서 받을 사람을 고를 수 있어요 → TG_CHAT = 정보담당:12345678,기사님:87654321
  *      (이름은 처리판 ⚙️ 설정의 처리자 이름과 똑같이)
+ *      ✅ 완료·🔒 종결 알림은 관리자 이름(기본 '정보담당')에게만 가요. 이름이 다르면 ADMIN_NAME = 그 이름 을 속성에 추가
  * 6) checkAll 실행 → 텔레그램에 '연결 확인' 메시지가 오면 성공
  * 7) setupMorning 실행 → 평일 아침 8시 요약 알림 예약
  * 8) 오른쪽 위 배포 → 새 배포 → 유형 '웹 앱' → 실행: 나 / 액세스: 모든 사용자 → 배포
@@ -50,6 +51,7 @@ function doPost(e) {
     if (!/^[A-Za-z0-9_-]{4,40}$/.test(id)) return out('bad id');
     var q = fbGet('reqs/' + id);
     if (!q) return out('no req');
+    if (ev === 'done' || ev === 'closed') return out(finish(q, id, ev, cache));
     var now = Date.now(), key = 'n_' + id + '_' + ev + '_' + (q.re || 0);
     if (cache.get(key)) return out('dup');
     if (ev === 'new' && !(q.st === 'new' && now - q.at < 15 * 60000)) return out('old');
@@ -86,6 +88,41 @@ function resend(body, cache) {
     Utilities.sleep(300);                                       // 텔레그램 보내기 간격
   });
   return 'ok ' + n;
+}
+
+/**
+ * ✅ 완료 · 🔒 종결 알림 → 관리자(ADMIN_NAME, 기본 '정보담당')에게만
+ * - 완료: 처리자(resBy)가 관리자 본인이면 안 보냄 → 기사님이 완료하면 옴
+ * - 종결: 마지막 종결 기록을 남긴 사람이 관리자 본인·'자동'이면 안 보냄 → 선생님 확인·기사님 종결이면 옴
+ * - 15분 안에 바뀐 것만, 같은 건은 한 번만
+ */
+function finish(q, id, ev, cache) {
+  var admin = PROPS.getProperty('ADMIN_NAME') || '정보담당';
+  if (!chatList().some(function (c) { return c.name === admin; })) return 'no admin chat';
+  var now = Date.now(), at = ev === 'done' ? q.resAt : q.cAt;
+  if (q.st !== ev || !at || now - at > 15 * 60000) return 'old';
+  var key = 'f_' + id + '_' + ev + '_' + at;
+  if (cache.get(key)) return 'dup';
+  var who = '', note = '';
+  if (ev === 'done') { who = q.resBy || ''; note = q.res || ''; }
+  else {
+    var lg = fbGet('logs/' + id) || {};
+    var last = Object.keys(lg).map(function (k) { return lg[k]; }).filter(function (l) { return l.a === 'closed'; })
+      .sort(function (a, b) { return b.at - a.at; })[0] || {};
+    who = last.who || ''; note = last.t || '';
+  }
+  if (who === admin || who === '자동') return 'self';
+  cache.put(key, '1', 21600);
+  var devs = devLabels();
+  var teacherOk = ev === 'closed' && who === q.name;
+  var head = ev === 'done' ? '✅ <b>완료 처리</b> · ' + h(who) : (teacherOk ? '🔒 <b>종결</b> · ' + h(who) + ' 선생님이 해결 확인' : '🔒 <b>종결</b> · ' + h(who));
+  send(head + '  #' + q.no + '\n' +
+    '📍 ' + h(q.loc) + (q.locD ? ' (' + h(q.locD) + ')' : '') + '\n' +
+    (devs[q.dev] || DEV[q.dev] || h(q.dev)) + ' · ' + h(q.sym === '구글설문 이관' ? String(q.txt || '').slice(0, 60) : q.sym) + '\n' +
+    (ev === 'done' && note ? '🔧 ' + h(String(note).slice(0, 300)) + '\n' : '') +
+    (ev === 'done' && q.fph ? '📷 조치 사진 ' + q.fph + '장\n' : '') +
+    '\n👉 <a href="' + staffUrl(id) + '">처리판에서 열기</a>', admin);
+  return 'ok';
 }
 
 function doGet() { return out('기기 수리 요청 알림 중계기가 동작 중이에요.'); }

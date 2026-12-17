@@ -379,7 +379,8 @@ function shrinkPhoto(file) {
 /**
  * 텔레그램 알림: 처리자가 ⚙️ 설정에 넣은 GAS 주소로 '어떤 요청인지'만 보낸다.
  * 봇 토큰은 GAS에만 있다(공개 저장소에 두지 않음). GAS가 Firebase에서 요청을 직접 읽고 확인한 뒤 보낸다.
- * ev: new(새 요청) · re(재요청) · test(시험)
+ * ev: new(새 요청) · re(재요청) · done(완료) · closed(종결) · test(시험)
+ * done·closed 는 GAS 가 관리자(정보담당)에게만, 본인이 한 것은 빼고 보낸다
  */
 function notify(gas, id, ev) {
   if (!gas) return Promise.resolve(false);

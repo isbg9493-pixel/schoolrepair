@@ -414,7 +414,7 @@ function teacherClose(q, md) {
   up['reqs/' + q.id + '/cAt'] = now;
   up['reqs/' + q.id + '/up'] = now;
   up['logs/' + q.id + '/' + FB.key('logs/' + q.id)] = { at: now, who: T.name || q.name, a: 'closed', t: '선생님이 해결을 확인했어요' };
-  FB.update('', up).then(function () { md.close(); toast('고맙습니다! 마무리했어요 🙌'); }, failMsg);
+  FB.update('', up).then(function () { notify(T.cfg.gas, q.id, 'closed'); md.close(); toast('고맙습니다! 마무리했어요 🙌'); }, failMsg);
 }
 function teacherReopen(q, md) {
   ask('아직 해결이 안 됐나요?', '어떤 점이 아직 안 되는지 적어 주시면 담당자에게 다시 알림이 가요.', { input: '예: 화면은 나오는데 소리가 아직 안 나요', need: true, max: 500, ok: '다시 요청하기' }).then(function (why) {

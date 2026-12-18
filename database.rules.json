@@ -82,6 +82,9 @@
       "at": {
         ".validate": "newData.isNumber()"
       },
+      "tg": {
+        ".validate": "newData.isString() && newData.val().length <= 600"
+      },
       "$other": {
         ".validate": false
       }
@@ -234,7 +237,7 @@
       }
     },
     "_rv": {
-      "r20261216b": {
+      "r20261218a": {
         ".read": true
       }
     }

@@ -57,3 +57,7 @@
 .rs-it{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1.5px solid var(--line);border-radius:12px;background:var(--soft2);cursor:pointer;font-size:14px;line-height:1.6}
 .rs-it input{width:20px;height:20px;flex:0 0 auto;margin-top:2px}
 .rs-it:has(input:checked){border-color:var(--main);background:var(--soft)}
+.set-h3{margin:10px 0 0;font-size:16px;padding-top:12px;border-top:1px dashed var(--line)}
+.tg-found{display:flex;flex-direction:column;gap:6px;margin-top:6px}
+.tg-row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 12px;border:1.5px solid var(--line);border-radius:12px;background:var(--soft2)}
+#sTg{font-family:ui-monospace,Menlo,monospace;font-size:15px}

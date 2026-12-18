@@ -287,7 +287,7 @@ function cfgOf(c) {
   return {
     locs: locs, locGroups: locGroups, devs: devs, names: names,
     auto: c.auto == null ? DEF_AUTO : Number(c.auto),
-    gas: c.gas || '', school: c.school || '', migAt: c.migAt || 0
+    gas: c.gas || '', tg: c.tg || '', school: c.school || '', migAt: c.migAt || 0
   };
 }
 function devOf(cfg, k) {
@@ -389,6 +389,23 @@ function notify(gas, id, ev) {
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
     body: JSON.stringify({ id: id || '', ev: ev || 'new' })
   }).then(function () { return true; }, function (e) { console.warn('[notify]', e); return false; });
+}
+
+/**
+ * 텔레그램 받는 사람 글 → [{name, id}] (GAS chatList 와 같은 규칙)
+ * 한 줄에 하나 또는 쉼표로: '정보담당:5847009088' / 이름 없이 '5847009088' / 단톡방 '-100…'
+ * bad: 모양이 틀린 줄들 (저장 전에 막는다)
+ */
+function parseTg(text) {
+  var list = [], bad = [];
+  String(text || '').split(/[\n,]/).forEach(function (c) {
+    c = c.trim(); if (!c) return;
+    var m = c.match(/^(.+?)\s*:\s*(-?\d{4,20})$/);
+    if (m) { if (m[1].trim().length > 20) bad.push(c); else list.push({ name: m[1].trim(), id: m[2] }); }
+    else if (/^-?\d{4,20}$/.test(c)) list.push({ name: '', id: c });
+    else bad.push(c);
+  });
+  return { list: list, bad: bad };
 }
 
 /** 📨 다시 알림: 고른 열린 요청을 텔레그램으로 다시 보낸다. to = TG_CHAT 의 이름(빈칸이면 모두) */

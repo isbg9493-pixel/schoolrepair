@@ -45,7 +45,7 @@ hosts/{uid}          이 기기가 넣은 PIN → pin 과 같으면 처리자(ST
 adm / aadm           데이터 없음. 처리자 / 관리자만 읽기 → 로그인·관리자 확인용(staff.js whoAmI)
 init / ainit         true = 처음 설정 끝 / 관리자 PIN 정해짐 (누구나 읽기, 관리자만 쓰기)
 규칙에서 관리자만: config 쓰기, init·ainit, PIN 바꾸기, reqs·logs·photos 지우기(삭제)
-config               {locs:'줄바꿈 목록 — # 학급 / # 특별실 / # 일반실 같은 #줄은 묶음 제목(없으면 guessLocGroup 으로 이름 보고 나눔)', devs:{키:{l,i,o,s:'증상|증상'}}, names:'정보담당,기사님', auto:3, gas:'GAS 웹앱 주소', school, migAt?, at}
+config               {tg?:'이름:번호,… 텔레그램 받는 사람', locs:'줄바꿈 목록 — # 학급 / # 특별실 / # 일반실 같은 #줄은 묶음 제목(없으면 guessLocGroup 으로 이름 보고 나눔)', devs:{키:{l,i,o,s:'증상|증상'}}, names:'정보담당,기사님', auto:3, gas:'GAS 웹앱 주소', school, migAt?, at}
 seq                  마지막 접수번호. 선생님은 +1 만(트랜잭션), 처리자는 아무 값(이관 때 +N)
 reqs/{id}            {no, loc, locD?, dev, sym('증상 · 증상'), txt?, urg, name, by(uid|'legacy'), at, up, st,
                       seen?, seenBy?, plan?('YYYY-MM-DD'), res?, resBy?, resAt?, why?, ph, fph?, re?, cAt?, old?(이관 원래 표기), mig?}
@@ -62,7 +62,9 @@ _rv/{RULES_VER}      데이터 없음. 규칙 버전 확인용
 - 앱 → `notify(config.gas, id, 'new'|'re'|'test')` (no-cors POST, 본문은 id·ev 뿐)
 - GAS: 익명 로그인 토큰(50분 캐시)으로 `reqs/{id}` 를 읽어 **15분 안에 생긴/재요청된 건인지** 확인 → 6시간 중복 방지 → 보냄
 - `morning` 트리거: 평일 8시(서울), 열린 건이 있을 때만 오래된 순 15줄 (🔴7일↑ 🟡3일↑, 👀안봄)
-- 스크립트 속성: TG_TOKEN, TG_CHAT(쉼표로 여러 곳 — 1:1 양수 번호·단톡방 -100…, `이름:번호` 로 적으면 이름으로 골라 보냄), FB_CODE, APP_URL
+- **받는 사람**: Firebase `config/tg`('이름:번호,…', 처리판 ⚙️ 설정 '📨 알림 받는 사람'에서 관리자가 고침, `parseTg`) 가 먼저. 비었거나 읽기 실패면 스크립트 속성 TG_CHAT(예비용, 지우지 말 것). GAS 는 1분 캐시
+- 스크립트 속성: TG_TOKEN, TG_CHAT(예비 받는 사람), FB_CODE, APP_URL, ADMIN_NAME(선택, 기본 정보담당)
+- 📡 번호 찾기: 처리판 → GAS `doGet?ev=chats&cb=` (JSONP, getUpdates 최근 24시간, 10초에 한 번)
 - ✅ 완료 · 🔒 종결 알림: 처리자 완료(`done`)·처리자 종결·선생님 👍(`closed`) 때 notify → GAS `finish` — 관리자 이름(ADMIN_NAME, 기본 정보담당)에게만, 관리자 본인·'자동'이 한 건 안 보냄, 15분 안·한 번만
 - 📨 다시 알림(관리자): 처리 대기판 단추·자세히 창 → `notifyResend(gas, ids, to)` → GAS `resend` — 열린 건만, 20건, 30초에 한 번, to = TG_CHAT 이름(빈칸=모두). 처리자 이름(config.names)과 TG_CHAT 이름을 똑같이
 

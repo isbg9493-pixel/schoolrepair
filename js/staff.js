@@ -18,7 +18,7 @@
  */
 'use strict';
 
-var RULES_VER = 'r20261216b';     // database.rules.json 맨 끝 _rv 와 같은 글자 (규칙을 바꾸면 둘 다 올린다)
+var RULES_VER = 'r20261218a';     // database.rules.json 맨 끝 _rv 와 같은 글자 (규칙을 바꾸면 둘 다 올린다)
 var S = {
   cfg: cfgOf(null), cfgRaw: null, reqs: {}, loaded: false,
   admin: false,        // 관리자 PIN 으로 들어왔나(⚙️ 설정·삭제·가져오기). 규칙도 같은 기준으로 막는다
@@ -630,6 +630,14 @@ function renderSet() {
       '<p class="muted">새 요청·재요청이 오면 텔레그램 단톡방으로, 평일 아침엔 밀린 요청 요약이 가요. 저장소 <code>gas/notify.gs</code>를 구글 앱스 스크립트에 붙여 배포한 <b>웹 앱 주소</b>를 넣어 주세요.</p>' +
       '<input id="sGas" placeholder="https://script.google.com/macros/s/…/exec" value="' + esc(c.gas) + '">' +
       '<div class="row"><button type="button" class="btn main" id="sGasSave">저장</button><button type="button" class="btn" id="sGasTest">🔔 시험 알림 보내기</button></div>' +
+      '<h3 class="set-h3">📨 알림 받는 사람</h3>' +
+      '<p class="muted">한 줄에 한 명, <code>이름:번호</code>. 이름은 처리자 이름(' + esc(c.names.join(', ')) + ')과 똑같이 적어야 📨 다시 알림·완료 알림이 그 사람을 찾아요. ' +
+        '<b>비워 두면</b> GAS 스크립트 속성 TG_CHAT을 그대로 써요.</p>' +
+      (c.tg ? '' : '<div class="note warn">지금은 GAS 속성(TG_CHAT)으로 보내고 있어요. 같은 내용을 아래에 넣고 저장하면 앞으로는 여기서 고칠 수 있어요.</div>') +
+      '<textarea id="sTg" rows="4" spellcheck="false" placeholder="정보담당:5847009088&#10;기사님:9007373838">' + esc(parseTg(c.tg).list.map(function (x) { return (x.name ? x.name + ':' : '') + x.id; }).join('\n')) + '</textarea>' +
+      '<div id="sTgChk" class="hint"></div>' +
+      '<div class="row"><button type="button" class="btn main" id="sTgSave">받는 사람 저장</button><button type="button" class="btn" id="sTgFind">📡 번호 찾기</button></div>' +
+      '<div id="sTgFound"></div>' +
     '</section>' +
 
     '<section class="card set">' +
@@ -690,7 +698,62 @@ function renderSet() {
   $('sGasTest').onclick = function () {
     var v = $('sGas').value.trim();
     if (!v) return toast('주소를 먼저 넣어 주세요.');
-    notify(v, '', 'test').then(function () { toast('보냈어요. 1~2초 뒤 텔레그램을 확인해 주세요. 안 오면 GAS 스크립트 속성(봇 토큰·채팅방 번호)을 확인해 주세요.', 6000); });
+    notify(v, '', 'test').then(function () { toast('보냈어요. 1~2초 뒤 텔레그램을 확인해 주세요. (받는 사람을 방금 바꿨다면 1분 뒤 반영돼요)', 6000); });
+  };
+
+  /* 📨 알림 받는 사람 — config/tg. 저장 전에 모양 검사, 처리자 이름과 안 맞으면 알려 줌 */
+  function tgCheck() {
+    var r = parseTg($('sTg').value), msg = [];
+    if (r.bad.length) msg.push('<span class="err">⚠️ 모양이 틀린 줄: ' + esc(r.bad.join(' / ')) + ' (이름:숫자번호)</span>');
+    var odd = r.list.filter(function (x) { return x.name && c.names.indexOf(x.name) < 0; }).map(function (x) { return x.name; });
+    if (odd.length) msg.push('ℹ️ 처리자 이름에 없는 이름: ' + esc(odd.join(', ')) + ' — 이 사람은 "모두"로 보낼 때만 받아요.');
+    if (r.list.length && c.names[0] && !r.list.some(function (x) { return x.name === c.names[0]; })) msg.push('ℹ️ "' + esc(c.names[0]) + '" 이름이 없으면 ✅ 완료·🔒 종결 알림이 아무에게도 안 가요.');
+    if (!r.bad.length && r.list.length) msg.push('✅ ' + r.list.length + '명: ' + r.list.map(function (x) { return esc(x.name || '(이름 없음)'); }).join(', '));
+    $('sTgChk').innerHTML = msg.join('<br>');
+    return r;
+  }
+  $('sTg').oninput = tgCheck; tgCheck();
+  $('sTgSave').onclick = function () {
+    var r = tgCheck();
+    if (r.bad.length) return toast('모양이 틀린 줄을 고쳐 주세요.');
+    var v = r.list.map(function (x) { return (x.name ? x.name + ':' : '') + x.id; }).join(',');
+    if (v.length > 600) return toast('너무 길어요.');
+    var go = function () {
+      FB.update('config', { tg: v, at: FB.now() }).then(function () {
+        toast(v ? '저장했어요. 1분 뒤부터 이 목록으로 보내요. 🔔 시험 알림으로 확인해 보세요.' : '비웠어요. 다시 GAS 속성(TG_CHAT)으로 보내요.', 6000);
+      }, function (e) { toast(/permission|validate/i.test(String(e.code || e.message)) ? '저장이 거절됐어요. 🛡️ 보안 규칙을 다시 게시해 주세요.' : '저장하지 못했어요: ' + (e.code || e.message), 6000); });
+    };
+    if (!v) ask('받는 사람을 비울까요?', '비우면 GAS 스크립트 속성 TG_CHAT으로 보내요.', { ok: '비우기' }).then(function (ok) { if (ok) go(); });
+    else go();
+  };
+  /* 📡 번호 찾기: GAS 가 최근 24시간 안에 봇에 말 건 방을 알려 준다(JSONP) */
+  $('sTgFind').onclick = function () {
+    var gas = $('sGas').value.trim(), box = $('sTgFound');
+    if (!gas) return toast('GAS 주소를 먼저 넣어 주세요.');
+    box.innerHTML = '<p class="muted">찾는 중…</p>';
+    var cb = 'tgcb' + Date.now(), s = document.createElement('script'), done = false;
+    var fin = function () { try { delete window[cb]; } catch (e) { window[cb] = undefined; } if (s.parentNode) s.remove(); };
+    window[cb] = function (d) {
+      done = true; fin();
+      if (!d || !d.ok) { box.innerHTML = '<p class="err">찾지 못했어요' + (d && d.err ? ' (' + esc(d.err) + ')' : '') + '. 10초 뒤 다시 눌러 주세요.</p>'; return; }
+      if (!d.chats.length) { box.innerHTML = '<p class="muted">최근 24시간 안에 봇에게 말을 건 사람이 없어요. 봇에서 [시작] → 한마디 보낸 뒤 다시 눌러 주세요.</p>'; return; }
+      var have = parseTg($('sTg').value).list.map(function (x) { return x.id; });
+      box.innerHTML = '<div class="tg-found">' + d.chats.map(function (x) {
+        var has = have.indexOf(x.id) >= 0;
+        return '<div class="tg-row"><span><b>' + esc(x.name || '(이름 없음)') + '</b> <small class="muted">' + esc(x.id) + (x.type === 'private' ? '' : ' · 단톡방') + '</small></span>' +
+          (has ? '<span class="tag">이미 있음</span>' : '<button type="button" class="btn sm" data-add="' + esc(x.id) + '">＋ 넣기</button>') + '</div>';
+      }).join('') + '</div><p class="hint">넣은 뒤 이름을 처리자 이름(예: 기사님)으로 고치고 [받는 사람 저장]을 눌러 주세요.</p>';
+      box.querySelectorAll('[data-add]').forEach(function (b) {
+        b.onclick = function () {
+          var t = $('sTg'); t.value = (t.value.trim() ? t.value.replace(/\s+$/, '') + '\n' : '') + '이름:' + b.dataset.add;
+          tgCheck(); b.replaceWith(Object.assign(document.createElement('span'), { className: 'tag', textContent: '넣음' })); t.focus();
+        };
+      });
+    };
+    s.src = gas + (gas.indexOf('?') < 0 ? '?' : '&') + 'ev=chats&cb=' + cb;
+    s.onerror = function () { if (!done) { fin(); box.innerHTML = '<p class="err">GAS에 닿지 않아요. 주소와 "새 버전" 배포를 확인해 주세요.</p>'; } };
+    setTimeout(function () { if (!done) { fin(); box.innerHTML = '<p class="err">응답이 없어요. GAS를 새 코드로 "새 버전" 배포했는지 확인해 주세요.</p>'; } }, 15000);
+    document.head.appendChild(s);
   };
 
   /* 장소 */

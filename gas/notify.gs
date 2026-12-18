@@ -22,6 +22,8 @@
  *      이름을 붙이면 처리판 '📨 다시 알림'에서 받을 사람을 고를 수 있어요 → TG_CHAT = 정보담당:12345678,기사님:87654321
  *      (이름은 처리판 ⚙️ 설정의 처리자 이름과 똑같이)
  *      ✅ 완료·🔒 종결 알림은 관리자 이름(기본 '정보담당')에게만 가요. 이름이 다르면 ADMIN_NAME = 그 이름 을 속성에 추가
+ *    ★ 2026-12-18부터: 받는 사람은 처리판 ⚙️ 설정 → '📨 알림 받는 사람'에서 고쳐요(Firebase config/tg).
+ *      거기가 비어 있으면 이 TG_CHAT 속성을 써요 → TG_CHAT 은 예비용으로 그대로 두세요.
  * 6) checkAll 실행 → 텔레그램에 '연결 확인' 메시지가 오면 성공
  * 7) setupMorning 실행 → 평일 아침 8시 요약 알림 예약
  * 8) 오른쪽 위 배포 → 새 배포 → 유형 '웹 앱' → 실행: 나 / 액세스: 모든 사용자 → 배포
@@ -125,7 +127,38 @@ function finish(q, id, ev, cache) {
   return 'ok';
 }
 
-function doGet() { return out('기기 수리 요청 알림 중계기가 동작 중이에요.'); }
+/**
+ * GET 주소?ev=chats&cb=함수이름 → 최근 24시간 안에 봇과 대화한 방 목록(JSONP)
+ * 처리판 ⚙️ 설정의 [📡 번호 찾기]가 부른다. 이름·번호만 돌려주고, 10초에 한 번만
+ */
+function doGet(e) {
+  var p = (e && e.parameter) || {};
+  if (p.ev === 'chats' && /^[A-Za-z_$][\w$]{0,40}$/.test(p.cb || '')) {
+    var data = { ok: false, chats: [] }, cache = CacheService.getScriptCache();
+    try {
+      if (cache.get('chats')) data.err = 'too often';
+      else {
+        cache.put('chats', '1', 10);
+        data.chats = recentChats(); data.ok = true;
+      }
+    } catch (err) { data.err = String(err && err.message || err).slice(0, 200); }
+    return ContentService.createTextOutput(p.cb + '(' + JSON.stringify(data) + ')').setMimeType(ContentService.MimeType.JAVASCRIPT);
+  }
+  return out('기기 수리 요청 알림 중계기가 동작 중이에요.');
+}
+function recentChats() {
+  var tok = PROPS.getProperty('TG_TOKEN');
+  if (!tok) throw new Error('TG_TOKEN 없음');
+  var r = JSON.parse(UrlFetchApp.fetch('https://api.telegram.org/bot' + tok + '/getUpdates', { muteHttpExceptions: true }).getContentText());
+  var seen = {}, list = [];
+  (r.result || []).forEach(function (u) {
+    var m = u.message || u.my_chat_member || u.channel_post || {}, c = m.chat;
+    if (!c || seen[c.id]) return;
+    seen[c.id] = 1;
+    list.push({ id: String(c.id), name: String(c.title || [c.first_name, c.last_name].filter(Boolean).join(' ') || c.username || '').slice(0, 30), type: c.type });
+  });
+  return list;
+}
 function out(s) { return ContentService.createTextOutput(s); }
 
 function reqMsg(q, id, ev, logs) {
@@ -230,8 +263,20 @@ function devLabels() {
 /* ───────── 텔레그램 보내기 ───────── */
 /** TG_CHAT: 쉼표로 여러 곳. '이름:번호' 로 적으면 다시 알림 때 이름으로 골라 보낼 수 있다
  *  예) 정보담당:12345678,기사님:87654321   (이름 없이 번호만 써도 됨 — 그러면 '모두'로만 받음) */
+/**
+ * 받는 사람 목록 — 처리판 ⚙️ 설정에서 고치는 Firebase config/tg 가 먼저.
+ * config/tg 가 비었거나 읽기에 실패하면 스크립트 속성 TG_CHAT 을 쓴다(예비용, 지우지 말 것).
+ * Firebase 값은 1분 동안 기억해 둔다(알림마다 읽지 않게) → 앱에서 바꾸면 1분 안에 반영
+ */
 function chatList() {
-  return String(PROPS.getProperty('TG_CHAT') || '').split(',').map(function (c) {
+  var cache = CacheService.getScriptCache(), raw = cache.get('tg');
+  if (raw === null) {
+    try { raw = String(fbGet('config/tg') || ''); cache.put('tg', raw || '§', 60); }
+    catch (e) { console.warn('config/tg 읽기 실패 → TG_CHAT 사용: ' + e); raw = ''; }
+  }
+  if (raw === '§') raw = '';
+  var src = raw.trim() ? raw : String(PROPS.getProperty('TG_CHAT') || '');
+  return src.split(/[\n,]/).map(function (c) {
     c = c.trim(); if (!c) return null;
     var m = c.match(/^(.+?)\s*:\s*(-?\d+)$/);
     return m ? { name: m[1].trim(), id: m[2] } : { name: '', id: c };

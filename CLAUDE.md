@@ -64,6 +64,7 @@ _rv/{RULES_VER}      데이터 없음. 규칙 버전 확인용
 - `morning` 트리거: 평일 8시(서울), 열린 건이 있을 때만 오래된 순 15줄 (🔴7일↑ 🟡3일↑, 👀안봄)
 - **받는 사람**: Firebase `config/tg`('이름:번호,…', 처리판 ⚙️ 설정 '📨 알림 받는 사람'에서 관리자가 고침, `parseTg`) 가 먼저. 비었거나 읽기 실패면 스크립트 속성 TG_CHAT(예비용, 지우지 말 것). GAS 는 1분 캐시
 - 스크립트 속성: TG_TOKEN, TG_CHAT(예비 받는 사람), FB_CODE, APP_URL, ADMIN_NAME(선택, 기본 정보담당)
+- 🔔 시험 알림: 받는 사람 골라서(`notify(gas,'','test',to)`, GAS 는 사람마다 1분에 한 번)
 - 📡 번호 찾기: 처리판 → GAS `doGet?ev=chats&cb=` (JSONP, getUpdates 최근 24시간, 10초에 한 번)
 - ✅ 완료 · 🔒 종결 알림: 처리자 완료(`done`)·처리자 종결·선생님 👍(`closed`) 때 notify → GAS `finish` — 관리자 이름(ADMIN_NAME, 기본 정보담당)에게만, 관리자 본인·'자동'이 한 건 안 보냄, 15분 안·한 번만
 - 📨 다시 알림(관리자): 처리 대기판 단추·자세히 창 → `notifyResend(gas, ids, to)` → GAS `resend` — 열린 건만, 20건, 30초에 한 번, to = TG_CHAT 이름(빈칸=모두). 처리자 이름(config.names)과 TG_CHAT 이름을 똑같이

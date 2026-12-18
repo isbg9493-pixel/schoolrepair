@@ -382,12 +382,14 @@ function shrinkPhoto(file) {
  * ev: new(새 요청) · re(재요청) · done(완료) · closed(종결) · test(시험)
  * done·closed 는 GAS 가 관리자(정보담당)에게만, 본인이 한 것은 빼고 보낸다
  */
-function notify(gas, id, ev) {
+function notify(gas, id, ev, to) {
   if (!gas) return Promise.resolve(false);
+  var body = { id: id || '', ev: ev || 'new' };
+  if (to) body.to = to;                                       // 시험 알림: 받는 사람 이름
   return fetch(gas, {
     method: 'POST', mode: 'no-cors',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({ id: id || '', ev: ev || 'new' })
+    body: JSON.stringify(body)
   }).then(function () { return true; }, function (e) { console.warn('[notify]', e); return false; });
 }
 

@@ -695,10 +695,23 @@ function renderSet() {
     if (v && !/^https:\/\/script\.google\.com\/.+\/exec$/.test(v)) return toast('주소가 https://script.google.com/… /exec 모양이어야 해요.');
     FB.update('config', { gas: v, at: FB.now() }).then(function () { toast(v ? '저장했어요. 시험 알림을 보내 보세요.' : '알림을 껐어요.'); }, setErr);
   };
+  /* 🔔 시험 알림: 받는 사람을 골라서 (저장된 받는 사람 목록의 이름 + 모두) */
   $('sGasTest').onclick = function () {
     var v = $('sGas').value.trim();
     if (!v) return toast('주소를 먼저 넣어 주세요.');
-    notify(v, '', 'test').then(function () { toast('보냈어요. 1~2초 뒤 텔레그램을 확인해 주세요. (받는 사람을 방금 바꿨다면 1분 뒤 반영돼요)', 6000); });
+    var names = parseTg(c.tg).list.map(function (x) { return x.name; }).filter(Boolean);
+    if (!names.length) names = c.names.slice();               // 아직 앱 목록이 없으면 처리자 이름(TG_CHAT 이름과 같아야 함)
+    var md = openModal('<h3>🔔 시험 알림</h3><p class="muted">누구에게 보낼까요? 사람마다 1분에 한 번 보낼 수 있어요.</p>' +
+      '<div class="chips">' + names.map(function (n) { return '<button type="button" class="chip" data-t="' + esc(n) + '">' + esc(n) + '</button>'; }).join('') +
+      '<button type="button" class="chip" data-t="">모두</button></div>');
+    md.el.querySelectorAll('[data-t]').forEach(function (b) {
+      b.onclick = function () {
+        var to = b.dataset.t; md.close();
+        notify(v, '', 'test', to).then(function () {
+          toast((to || '모두') + '에게 보냈어요. 1~2초 뒤 텔레그램을 확인해 주세요. (받는 사람을 방금 바꿨다면 1분 뒤 반영돼요)', 6000);
+        });
+      };
+    });
   };
 
   /* 📨 알림 받는 사람 — config/tg. 저장 전에 모양 검사, 처리자 이름과 안 맞으면 알려 줌 */

@@ -44,9 +44,12 @@ function doPost(e) {
   var cache = CacheService.getScriptCache();
   try {
     if (ev === 'test') {
-      if (cache.get('test')) return out('too often');            // 1분에 한 번만
-      cache.put('test', '1', 60);
-      send('🔔 <b>시험 알림</b>\n수리 요청 앱과 텔레그램이 잘 연결됐어요.');
+      /* to = 받는 사람 이름(빈칸이면 모두). 사람마다 1분에 한 번만 */
+      var tto = String(body.to || '').trim();
+      if (tto && !chatList().some(function (c) { return c.name === tto; })) return out('no such name');
+      if (cache.get('test_' + tto)) return out('too often');
+      cache.put('test_' + tto, '1', 60);
+      send('🔔 <b>시험 알림</b>' + (tto ? ' → ' + h(tto) : ' → 모두') + '\n수리 요청 앱과 텔레그램이 잘 연결됐어요.', tto);
       return out('ok');
     }
     if (ev === 'resend') return out(resend(body, cache));

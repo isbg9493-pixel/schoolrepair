@@ -111,7 +111,7 @@ function firstSetup() {
       enter(); S.tab = 'set'; render();
     }).catch(function (e) {
       console.error(e); b.disabled = false;
-      toast(/permission/i.test(String(e.code || e.message)) ? '이미 PIN이 정해져 있어요. 새로고침해서 로그인해 주세요.' : '저장하지 못했어요: ' + (e.code || e.message), 5000);
+      toast(/permission/i.test(String(e.code || e.message)) ? '이미 PIN이 정해져 있어요. 새로고침해서 로그인해 주세요.' : '저장하지 못했어요: ' + errWhy(e), 5000);
     });
   };
 }
@@ -133,7 +133,7 @@ function setAdminPin() {
       .then(whoAmI).then(function () { md.close(); toast('관리자 PIN을 정했어요. 이 기기는 관리자예요 👑', 5000); enter(); })
       .catch(function (e) {
         console.error(e);
-        toast(/permission/i.test(String(e.code || e.message)) ? '정할 수 없어요. 지금 처리자 PIN과 같거나, 이미 관리자 PIN이 있어요.' : '저장하지 못했어요: ' + (e.code || e.message), 5000);
+        toast(/permission/i.test(String(e.code || e.message)) ? '정할 수 없어요. 지금 처리자 PIN과 같거나, 이미 관리자 PIN이 있어요.' : '저장하지 못했어요: ' + errWhy(e), 5000);
       });
   };
 }
@@ -380,7 +380,7 @@ function save(q, fields, log, okMsg) {
   if (log) { log.at = now; log.who = S.me; up['logs/' + q.id + '/' + FB.key('logs/' + q.id)] = log; }
   return FB.update('', up).then(function () { if (okMsg) toast(okMsg); }, function (e) {
     console.error(e);
-    toast(/permission/i.test(String(e.code || e.message)) ? '저장이 거절됐어요. 다시 로그인해 주세요.' : '저장하지 못했어요: ' + (e.code || e.message), 5000);
+    toast(/permission/i.test(String(e.code || e.message)) ? '저장이 거절됐어요. 다시 로그인해 주세요.' : '저장하지 못했어요: ' + errWhy(e), 5000);
     throw e;
   });
 }
@@ -429,7 +429,7 @@ function doAct(a, q, md) {
     return ask('정말 지울까요?', '#' + q.no + ' 요청과 사진·기록이 <b>모두 지워지고 되돌릴 수 없어요</b>. 장난·시험 요청일 때만 지워 주세요.', { ok: '삭제', danger: true }).then(function (ok) {
       if (!ok) return;
       var up = {}; up['reqs/' + q.id] = null; up['logs/' + q.id] = null; up['photos/' + q.id] = null;
-      FB.update('', up).then(function () { md.close(); toast('지웠어요.'); }, function (e) { toast('지우지 못했어요: ' + (e.code || e.message)); });
+      FB.update('', up).then(function () { md.close(); toast('지웠어요.'); }, function (e) { toast('지우지 못했어요: ' + errWhy(e)); });
     });
   }
 }
@@ -484,7 +484,7 @@ function completeForm(q) {
     FB.update('', up).then(function () {
       notify(S.cfg.gas, q.id, 'done');
       md.close(); toast('완료! 선생님이 확인하면 종결돼요' + (S.cfg.auto ? ' (' + S.cfg.auto + '일 뒤 자동 종결)' : '') + '.');
-    }, function (e) { b.disabled = false; toast('저장하지 못했어요: ' + (e.code || e.message), 5000); });
+    }, function (e) { b.disabled = false; toast('저장하지 못했어요: ' + errWhy(e), 5000); });
   };
 }
 
@@ -734,7 +734,7 @@ function renderSet() {
     var go = function () {
       FB.update('config', { tg: v, at: FB.now() }).then(function () {
         toast(v ? '저장했어요. 1분 뒤부터 이 목록으로 보내요. 🔔 시험 알림으로 확인해 보세요.' : '비웠어요. 다시 GAS 속성(TG_CHAT)으로 보내요.', 6000);
-      }, function (e) { toast(/permission|validate/i.test(String(e.code || e.message)) ? '저장이 거절됐어요. 🛡️ 보안 규칙을 다시 게시해 주세요.' : '저장하지 못했어요: ' + (e.code || e.message), 6000); });
+      }, function (e) { toast(/permission|validate/i.test(String(e.code || e.message)) ? '저장이 거절됐어요. 🛡️ 보안 규칙을 다시 게시해 주세요.' : '저장하지 못했어요: ' + errWhy(e), 6000); });
     };
     if (!v) ask('받는 사람을 비울까요?', '비우면 GAS 스크립트 속성 TG_CHAT으로 보내요.', { ok: '비우기' }).then(function (ok) { if (ok) go(); });
     else go();
@@ -837,7 +837,7 @@ function renderSet() {
     ask('처리자 PIN을 바꿀까요?', '처리자 PIN으로 들어온 기기(기사님 휴대폰)는 로그아웃돼요. 관리자인 이 기기는 그대로예요.', { ok: '바꾸기', danger: true }).then(function (ok) {
       if (!ok) return;
       FB.set('secret/pin', p).then(function () { $('sPin').value = ''; $('sPin2').value = ''; toast('처리자 PIN을 바꿨어요. 기사님께 새 PIN을 알려 주세요.', 5000); },
-        function (e) { toast(/permission/i.test(String(e.code || e.message)) ? '관리자 PIN과 같으면 안 돼요.' : '저장하지 못했어요: ' + (e.code || e.message), 5000); });
+        function (e) { toast(/permission/i.test(String(e.code || e.message)) ? '관리자 PIN과 같으면 안 돼요.' : '저장하지 못했어요: ' + errWhy(e), 5000); });
     });
   };
   $('sApinSave').onclick = function () {
@@ -848,7 +848,7 @@ function renderSet() {
       if (!ok) return;
       var up = {}; up['secret/apin'] = p; up['hosts/' + FB.uid] = p;
       FB.update('', up).then(function () { $('sApin').value = ''; $('sApin2').value = ''; toast('관리자 PIN을 바꿨어요. 잊지 않게 적어 두세요.', 5000); },
-        function (e) { toast(/permission/i.test(String(e.code || e.message)) ? '처리자 PIN과 같으면 안 돼요.' : '저장하지 못했어요: ' + (e.code || e.message), 5000); });
+        function (e) { toast(/permission/i.test(String(e.code || e.message)) ? '처리자 PIN과 같으면 안 돼요.' : '저장하지 못했어요: ' + errWhy(e), 5000); });
     });
   };
 
@@ -864,7 +864,7 @@ function renderSet() {
     }).then(function () { toast('복사했어요. 콘솔 규칙 탭에 붙여 넣고 게시를 눌러 주세요.'); }, function () { toast('복사하지 못했어요. 저장소의 database.rules.json을 열어 복사해 주세요.'); });
   };
 }
-function setErr(e) { console.error(e); toast('저장하지 못했어요: ' + (e.code || e.message), 5000); }
+function setErr(e) { console.error(e); toast('저장하지 못했어요: ' + errWhy(e), 5000); }
 
 /* ── 📦 기존 구글설문 가져오기 (한 번) ──
    data/legacy.json(tools/make-legacy.py 로 만든 것)의 번호 1~N 을 그대로 쓰고,
@@ -892,7 +892,7 @@ function migrate() {
           return FB.tx('seq', function (n) { return (n || 0) + N; });
         }).then(function () { toast('가져왔어요! 미처리 ' + (cnt['new'] || 0) + '건이 📥 처리 대기에 있어요.', 5000); S.tab = 'board'; S.filter = 'open'; render(); });
       });
-  }).catch(function (e) { console.error(e); toast('가져오지 못했어요: ' + (e.code || e.message), 5000); });
+  }).catch(function (e) { console.error(e); toast('가져오지 못했어요: ' + errWhy(e), 5000); });
 }
 
 /* ── 🖨️ 교실 문에 붙일 QR (장소마다 ?loc= 주소) ── */

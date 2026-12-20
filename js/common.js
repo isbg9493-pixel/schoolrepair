@@ -25,6 +25,14 @@ function store(k, v) {
     if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v));
   } catch (e) { return null; }
 }
+/** 오류를 사람 말로 — 원래 코드는 콘솔에만 남긴다 (2026-12-20 디자인 검토) */
+function errWhy(e) {
+  try { console.warn(e); } catch (x) {}
+  var c = String((e && (e.code || e.message)) || e || '');
+  if (/permission/i.test(c)) return '권한이 없어요. 다시 로그인하거나 관리자에게 알려 주세요';
+  if (/network|unavailable|offline|failed to fetch|timeout/i.test(c)) return '인터넷 연결을 확인하고 다시 시도해 주세요';
+  return '잠시 뒤 다시 시도해 주세요';
+}
 function toast(msg, ms) {
   var t = $('toast'); if (!t) return;
   t.textContent = msg; t.classList.remove('hidden');

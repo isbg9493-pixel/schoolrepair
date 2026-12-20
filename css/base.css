@@ -28,9 +28,9 @@ a{color:var(--main)}
 .btn:hover{filter:brightness(.97)}
 .btn.main{background:var(--main);color:#fff;box-shadow:0 6px 18px rgba(47,111,237,.25)}
 .btn.acc{background:linear-gradient(180deg,var(--acc),var(--acc2));color:#fff;box-shadow:0 6px 18px rgba(242,112,31,.28)}
-.btn.ok{background:var(--ok);color:#fff}
+.btn.ok{background:#128851;color:#fff}
 .btn.navy{background:var(--navy);color:#fff}
-.btn.danger{background:#fde8e8;color:var(--bad)}
+.btn.danger{background:#fde8e8;color:#a8262b}
 .btn.ghost{background:transparent;border:1.5px solid var(--line)}
 .btn.big{min-height:56px;padding:14px 26px;font-size:19px;border-radius:18px}
 .btn.wide{width:100%}
@@ -47,7 +47,7 @@ textarea{resize:vertical;line-height:1.6}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .row.end{justify-content:flex-end;margin-top:14px}
 .toast{position:fixed;left:50%;bottom:30px;transform:translateX(-50%);background:#1c2b4aee;color:#fff;padding:14px 22px;border-radius:14px;font-size:16px;z-index:3000;max-width:90vw;white-space:pre-line;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.25)}
-.conn{position:fixed;left:0;right:0;top:0;z-index:4000;background:var(--bad);color:#fff;text-align:center;font-weight:800;padding:6px;font-size:14px;transform:translateY(-100%);transition:transform .3s}
+.conn{position:fixed;left:0;right:0;top:0;z-index:4000;background:#c43c3c;color:#fff;text-align:center;font-weight:800;padding:6px;font-size:14px;transform:translateY(-100%);transition:transform .3s}
 .conn.bad{transform:none}
 .fail{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center}
 .fail-ico{font-size:72px}
@@ -79,7 +79,7 @@ textarea{resize:vertical;line-height:1.6}
 .tabs button.on{background:var(--navy);color:#fff}
 @media (prefers-color-scheme:dark){.tabs button.on{background:var(--main)}}
 @media (max-width:420px){.tabs button{padding:6px 11px;font-size:14px}}
-.tabs .n{display:inline-block;min-width:20px;padding:0 6px;margin-left:4px;border-radius:999px;background:var(--acc);color:#fff;font-size:12px;line-height:20px}
+.tabs .n{display:inline-block;min-width:20px;padding:0 6px;margin-left:4px;border-radius:999px;background:var(--acc);color:#1c2b4a;font-size:12px;line-height:20px}
 
 .wrap{width:min(760px,100%);margin:0 auto;padding:4px 14px 90px;display:flex;flex-direction:column;gap:14px}
 .wrap.wide{width:min(1100px,100%)}
@@ -207,3 +207,14 @@ table.tb{width:100%;border-collapse:collapse;font-size:14px}
   .modal>.sheet{padding:26px 28px 30px}
 }
 @media (min-width:1440px){ .shell{grid-template-columns:260px minmax(0,1fr)} }
+
+/* 모션 줄이기 설정을 켠 기기에서는 움직임을 끈다 (2026-12-20 디자인 검토) */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
+}
+
+/* 다크 모드에서는 남색이 밝아지므로 그 위 글씨를 어둡게 (2026-12-20 디자인 검토) — 뒤에 있어야 위 규칙을 이긴다 */
+@media (prefers-color-scheme:dark){
+  .btn.navy,.top,.tabs button.on,.s-tabs button.on{color:#11151d}
+  .top .btn{color:#11151d;background:rgba(0,0,0,.08)}
+}

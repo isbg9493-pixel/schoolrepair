@@ -50,3 +50,6 @@ body{overflow:auto}
 details{border-top:1px dashed var(--line);padding:10px 0}details summary{font-weight:800;cursor:pointer}details p{margin:8px 0 0}
 .g-cta{display:flex;justify-content:center;padding:6px 0}
 .s-guide[hidden],[hidden]{display:none!important}
+
+/* 다크 모드에서는 남색이 밝아지므로 그 위 글씨를 어둡게 (2026-12-20 디자인 검토) */
+@media (prefers-color-scheme:dark){ .s-tabs button.on{color:#11151d} }

@@ -213,8 +213,8 @@ table.tb{width:100%;border-collapse:collapse;font-size:14px}
   *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
 }
 
-/* 다크 모드에서는 남색이 밝아지므로 그 위 글씨를 어둡게 (2026-12-20 디자인 검토) — 뒤에 있어야 위 규칙을 이긴다 */
+/* 다크 모드에서는 남색이 밝아지므로 그 위 글씨를 어둡게 (2026-12-20 디자인 검토) — 뒤에 있어야 위 규칙을 이긴다
+   맨 위 띠(.top)는 뺀다: 다크 모드에서 바탕이 밝아지지 않고 거의 검정(#0c111a)이라 글씨는 흰색 그대로여야 보인다 (2026-12-25) */
 @media (prefers-color-scheme:dark){
-  .btn.navy,.top,.tabs button.on,.s-tabs button.on{color:#11151d}
-  .top .btn{color:#11151d;background:rgba(0,0,0,.08)}
+  .btn.navy,.tabs button.on,.s-tabs button.on{color:#11151d}
 }

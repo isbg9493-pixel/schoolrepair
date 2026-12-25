@@ -43,7 +43,7 @@ fbReady.then(function (FB) {
 /* ── 이름 ── */
 function showName() { $('who').textContent = T.name ? T.name + ' 선생님' : '선생님 이름을 알려 주세요'; }
 $('btnName').onclick = function () {
-  ask('이름 바꾸기', '요청에 적힐 이름이에요. 이 기기에 기억해 둘게요.', { input: '예: 박광호', value: T.name, need: true, max: 20, ok: '저장' }).then(function (v) {
+  ask('이름 바꾸기', '요청에 적힐 이름이에요. 이 기기에 기억해 둘게요.', { input: '예: 홍길동', value: T.name, need: true, max: 20, ok: '저장' }).then(function (v) {
     if (!v) return;
     T.name = v.slice(0, 20); store('rp_name', T.name); showName();
     var n = $('fName'); if (n) n.value = T.name;
@@ -128,7 +128,7 @@ function renderWrite() {
     '</section>' +
     '<section class="card fld">' +
       '<div class="lbl"><em>6</em> 요청하는 분</div>' +
-      '<input id="fName" maxlength="20" placeholder="이름 (예: 박광호)" value="' + esc(T.name) + '">' +
+      '<input id="fName" maxlength="20" placeholder="이름 (예: 홍길동)" value="' + esc(T.name) + '">' +
       '<p class="hint">이 기기에 기억해 두고, 진행 상황은 <b>📋 내 요청</b>에서 볼 수 있어요.</p>' +
     '</section>' +
     '<button type="button" class="btn acc big wide" id="fSend">🔧 수리 요청 보내기</button>' +

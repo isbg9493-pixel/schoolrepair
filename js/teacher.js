@@ -4,7 +4,7 @@
  *  ✍️ 요청하기: 장소 → 기기 → 증상(여러 개, 고르면 💡 해 볼 것 표시) → 자세히·사진(선택) → 급함 → 이름 → 보내기
  *     - 같은 장소·같은 기기에 열린 요청이 있으면 '이미 접수된 건' 안내(그래도 보낼 수는 있음)
  *     - 주소 ?loc=5학년%201반 이면 장소를 미리 골라 둔다(교실 문에 붙이는 QR용)
- *  📋 내 요청: 이 기기에서 낸 요청(uid). 완료된 건은 [해결됐어요] / [아직 안 돼요(재요청)], 접수 상태면 [취소]
+ *  📋 내 요청: 🚚 진행 중 + 🗂️ 지난 기록(종결·반려·취소, 10건씩 더 보기). 이 기기에서 낸 요청(uid). 완료된 건은 [해결됐어요] / [아직 안 돼요(재요청)], 접수 상태면 [취소]
  *     - 기기를 바꿨거나 기록이 지워져 uid 가 바뀌면 '같은 이름으로 낸 요청'을 보기 전용으로 보여 준다
  *  (🏫 전체 현황 탭은 2026-12-29 선생님 화면에서 뺐다. 같은 고장을 또 내지 않게 하는 일은 요청하기의 '이미 접수된 건' 안내가 맡는다.
  *   renderAll·drawAll 은 탭을 다시 살릴 때를 위해 남겨 두었고, 지금은 부르는 곳이 없다)
@@ -310,25 +310,34 @@ function doSend(name, sym) {
 
 /* ────────────────────────────── 📋 내 요청 ────────────────────────────── */
 function renderMine(mine) {
+  // 다른 기기(휴대폰·교실 PC)에서 같은 이름으로 낸 요청도 함께 보여 준다(보기 전용). 이관분은 이름이 없어 사람을 가릴 수 없다
   var other = [];
   if (T.name) {
     other = Object.keys(T.reqs).map(function (id) { var q = T.reqs[id]; q.id = id; return q; })
-      .filter(function (q) { return q.by !== FB.uid && q.name === T.name && !q.mig; })
-      .sort(function (a, b) { return b.at - a.at; });
+      .filter(function (q) { return q.by !== FB.uid && q.name === T.name && !q.mig; });
   }
+  var all = mine.concat(other).sort(function (a, b) { return b.at - a.at; });
+  // 지난 기록 = 끝난 것(종결·반려·취소). 완료는 선생님 확인이 남아서 '진행 중'에 둔다
+  var isPast = function (q) { var st = viewSt(q, T.cfg); return st === 'closed' || st === 'rej' || st === 'cancel'; };
+  var now = all.filter(function (q) { return !isPast(q); }), past = all.filter(isPast);
   var wait = mine.filter(function (q) { return viewSt(q, T.cfg) === 'done'; });
+  var n = T.pastN || 10, card = function (q) { return cardMine(q, q.by !== FB.uid); };
   $('main').innerHTML =
     (wait.length ? '<div class="note good">✅ 처리가 끝난 요청이 <b>' + wait.length + '건</b> 있어요. 눌러서 결과를 보고 <b>해결됐어요</b>를 눌러 주세요.</div>' : '') +
-    (mine.length ? '<div class="list">' + mine.map(cardMine).join('') + '</div>'
-      : '<div class="empty"><b>📭</b>이 기기에서 보낸 요청이 아직 없어요.</div>') +
-    (other.length ? '<h3 class="sec-h">🔎 다른 기기에서 "' + esc(T.name) + '" 이름으로 낸 요청 <small>보기만 돼요</small></h3><div class="list">' + other.map(cardMine).join('') + '</div>' : '');
+    (!all.length ? '<div class="empty"><b>📭</b>보낸 요청이 아직 없어요.</div>' :
+      '<h3 class="sec-h">🚚 진행 중 ' + now.length + '건</h3>' +
+      (now.length ? '<div class="list">' + now.map(card).join('') + '</div>' : '<div class="empty"><b>👍</b>진행 중인 요청이 없어요.</div>') +
+      (past.length ? '<h3 class="sec-h">🗂️ 지난 기록 ' + past.length + '건 <small>최근 순</small></h3><div class="list">' + past.slice(0, n).map(card).join('') + '</div>' +
+        (past.length > n ? '<button type="button" class="btn ghost wide" id="morePast">더 보기 (' + (past.length - n) + '건 남음)</button>' : '') : '')) +
+    (other.length ? '<p class="muted" style="margin:10px 2px 0;font-size:13px">📱 <b>다른 기기</b> 표시는 "' + esc(T.name) + '" 이름으로 다른 기기에서 낸 요청이에요. 보기만 돼요.</p>' : '');
   $('main').querySelectorAll('[data-id]').forEach(function (b) { b.onclick = function () { openDetail(b.dataset.id); }; });
+  if ($('morePast')) $('morePast').onclick = function () { T.pastN = n + 20; render(); };
 }
-function cardMine(q) {
+function cardMine(q, far) {
   var st = viewSt(q, T.cfg);
   return '<button type="button" class="rq s-' + st + '" data-id="' + esc(q.id) + '">' +
     '<div class="rq-h"><span class="rq-no">#' + q.no + '</span>' + stPill(st) + (q.urg ? '<span class="urg">🚨 급함</span>' : '') +
-      (q.re ? '<span class="tag">재요청 ' + q.re + '</span>' : '') + '</div>' +
+      (q.re ? '<span class="tag">재요청 ' + q.re + '</span>' : '') + (far ? '<span class="tag">📱 다른 기기</span>' : '') + '</div>' +
     '<div class="rq-loc">' + esc(q.loc) + (q.locD ? ' <small class="muted">' + esc(q.locD) + '</small>' : '') + '</div>' +
     '<div class="rq-sym">' + reqLine(q, T.cfg) + '</div>' +
     stepsHtml(q, st) +

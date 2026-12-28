@@ -16,6 +16,7 @@
 | `js/fb.js` | Firebase 연결(모듈, SDK 12.19.0 — 버전을 바꿀 땐 fb.js 5곳·setup.js 3곳을 함께). 다른 파일은 `window.FB` 만 쓴다. `FB.ai(parts)` = Gemini(App Check 키가 있을 때만, `FB.aiOn`). App Check 는 시작할 때가 아니라 **처음 Gemini 를 부를 때** 켠다(로그인이 reCAPTCHA 를 기다리다 수리 요청까지 멈추지 않게). 저장 키 `rp_fb`. `FB.onLast(p, n, cb)` = at 순 최근 n개, `FB.key(p)` = push 키만 |
 | `js/config.js` | `DEFAULT_FB` 연결 코드 (비밀 아님) |
 | `database.rules.json` | 보안 규칙. **바꾸면 콘솔에 다시 게시** + 맨 끝 `_rv/{버전}` 과 staff.js `RULES_VER` 을 함께 올린다(예전 버전 키는 지우지 않는다 — 캐시된 화면이 경고를 띄우지 않게). 규칙 정규식에 한글을 쓰지 않는다 |
+| `.github/workflows/rules.yml` + `tools/deploy-rules.mjs` | **규칙 저절로 게시**(2026-12-29). `database.rules.json` 을 main 에 올리면 GitHub Actions 가 Firebase 에 게시하고 `_rv/{버전}` 으로 확인한다. 저장소 Secret `FIREBASE_SERVICE_ACCOUNT`(서비스 계정 json)가 있어야 움직이고, 없으면 아무것도 안 하고 끝난다 → 그때는 예전처럼 콘솔에 붙여 넣는다. 열쇠는 저장소에 절대 넣지 않는다 |
 | `gas/notify.gs` | 텔레그램 중계기(구글 앱스 스크립트). 맨 위에 설치 순서. 토큰은 스크립트 속성에만 |
 | `data/legacy.json` | 2026 구글설문 44건 이관 자료 ← `python3 tools/make-legacy.py tools/legacy-source.txt data/legacy.json` |
 

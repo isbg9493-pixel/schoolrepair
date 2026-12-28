@@ -1,0 +1,27 @@
+# 보안 규칙 저절로 게시
+# database.rules.json 을 고쳐서 main 에 올리면 Firebase 에 바로 게시한다(콘솔에서 붙여 넣지 않아도 됨).
+# 준비(한 번): 저장소 Settings → Secrets and variables → Actions → New repository secret
+#   이름 FIREBASE_SERVICE_ACCOUNT, 값 = Firebase 콘솔 → 프로젝트 설정 → 서비스 계정 → [새 비공개 키 생성] 으로 받은 json 파일 내용 전체
+# 열쇠가 없으면 아무것도 하지 않고 끝난다(실패로 표시하지 않음).
+name: 보안 규칙 게시
+on:
+  push:
+    branches: [main]
+    paths:
+      - database.rules.json
+      - tools/deploy-rules.mjs
+      - .github/workflows/rules.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: rules
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: 규칙 게시
+        run: node tools/deploy-rules.mjs
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}

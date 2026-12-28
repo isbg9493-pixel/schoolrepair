@@ -978,8 +978,8 @@ function ledgerStart() {
   loadMe();
   $('btnRole').onclick = function () {
     var to = function (adm) { S.admin = adm; S.editMe = false; S.back = null; S.room = ''; S.tab = adm ? 'home' : 'mine'; store('lg_view', adm ? 'a' : 't'); render(); window.scrollTo(0, 0); };
-    if (S.admin) { to(false); return; }
-    if (S.isAdmin) { to(true); return; }
+    /* 나가면 잠근다: 고친 것은 render() 때마다 이미 저장됐다. 다시 들어올 때는 PIN 을 또 묻는다 */
+    if (S.admin) { S.isAdmin = false; if (DB.R && DB.R.lock) DB.R.lock(); to(false); toast('관리자 화면을 잠갔어요 🔒'); return; }
     DB.login().then(function (ok) { if (ok) { S.isAdmin = true; toast('관리자 화면이에요 👑'); to(true); } });
   };
   render();

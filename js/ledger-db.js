@@ -78,6 +78,11 @@
     }, function (e) { console.warn('[ledger] reqs', e); });
     FB.on('config', function (v) { S.cfg = cfgOf(v); }, function () {});
   }
+  /** 이 창(탭)에서 관리자 PIN 을 통과했는지 — sessionStorage 라 창을 닫으면 사라진다 */
+  function passed(v) {
+    try { if (v === undefined) return sessionStorage.getItem('lg_ok') === '1'; if (v) sessionStorage.setItem('lg_ok', '1'); else sessionStorage.removeItem('lg_ok'); } catch (e) {}
+    return false;
+  }
   function adminListen() {
     if (adminOn) return; adminOn = true; S.isAdmin = true;
     FB.on('ldg/apv', function (v) {
@@ -147,7 +152,7 @@
     login: function () {
       return new Promise(function (res) {
         var done = false;
-        var md = openModal('<h3>👑 관리자 PIN</h3><p class="hint">수리 처리판과 같은 관리자 PIN이에요. 이 기기에 기억돼요.</p>' +
+        var md = openModal('<h3>👑 관리자 PIN</h3><p class="hint">수리 처리판과 같은 관리자 PIN이에요. 이 창을 닫거나 선생님 화면으로 나가면 다시 물어봐요.</p>' +
           '<form id="lgF"><input id="lgPin" type="password" autocomplete="current-password" maxlength="30" aria-label="관리자 PIN"><div class="row end"><button type="submit" class="btn main" id="lgOk">확인</button></div></form>',
           { onClose: function () { if (!done) res(false); } });
         var inp = md.el.querySelector('#lgPin'), btn = md.el.querySelector('#lgOk'); setTimeout(function () { inp.focus(); }, 50);
@@ -156,7 +161,7 @@
           var pin = inp.value.trim(), path = 'hosts/' + FB.uid; if (pin.length < 6) { toast('PIN은 6자 이상이에요'); return; }
           btn.disabled = true;
           FB.get(path).then(null, function () { return null; }).then(function (old) {
-            return FB.set(path, pin).then(function () { return FB.get('aadm'); }).then(function () { adminListen(); done = true; md.close(); res(true); },
+            return FB.set(path, pin).then(function () { return FB.get('aadm'); }).then(function () { adminListen(); passed(true); done = true; md.close(); res(true); },
               function () {   // 틀렸으면 예전 값으로 되돌린다(처리자 PIN 으로 들어와 있던 기기를 망가뜨리지 않게)
                 (old ? FB.set(path, old) : FB.remove(path)).then(null, function () {});
                 btn.disabled = false; inp.value = ''; inp.focus(); toast('관리자 PIN이 아니에요');
@@ -194,9 +199,13 @@
     }
   };
 
+  R.lock = function () { passed(false); };   // 관리자 화면에서 나갈 때
   DB.R = R; DB.canFix = false;   // 수리 처리는 수리 처리판(staff.html)에서 한다
   fbReady.then(function (FB) {
     DB.uid = FB.uid;
-    return FB.get('aadm').then(function () { adminListen(); if (store('lg_view') === 'a') S.admin = true; }, function () {}).then(listen);
+    /* 이 창에서 PIN 을 넣은 적이 있을 때만 관리자로 이어 간다(새로 고침). 수리 처리판에 로그인돼 있다는 것만으로는 들여보내지 않는다 —
+       같은 기기를 다른 선생님이 쓸 때 👑 단추 한 번으로 관리자 화면이 열리면 안 되니까. */
+    if (!passed()) return listen();
+    return FB.get('aadm').then(function () { adminListen(); if (store('lg_view') === 'a') S.admin = true; }, function () { passed(false); }).then(listen);
   }, fbFail);
 })();

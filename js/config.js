@@ -19,6 +19,6 @@ window.DEFAULT_FB = 'AIzaSyB8suzDx9adcpuwZp4a3zjKIIFeS1mHOkk.schoolrepair-1f7b4.
  *   두 값 모두 비밀이 아니다. 우리 페이지에서 온 요청인지 확인하는 표지일 뿐이고, Gemini API 키는 Firebase 안에만 있다.
  * GEMINI_MODELS: 앞에서부터 시도하고, 없어졌거나 한도를 넘으면 다음 모델로 넘어간다.
  */
-window.FB_APP_ID = '';
-window.APP_CHECK_KEY = '';
+window.FB_APP_ID = '1:88948208272:web:2284e2079f525b9cbbde15';
+window.APP_CHECK_KEY = '6Ldro1EuAAAAAKb8qHp3yEzlFoKW_-Ti2Ztw7FoW';
 window.GEMINI_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-flash-lite-latest', 'gemini-flash-latest'];

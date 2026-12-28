@@ -11,10 +11,11 @@
 | `index.html` + `js/teacher.js` + `css/teacher.css` | **선생님**. ✍️ 요청하기(장소(학급·특별실·일반실 묶음, `cfg.locGroups`) → 기기 → 증상 여러 개(고르면 💡 먼저 해 볼 것 — common.js `TIPS`·`tipsFor`, 보낸 뒤 화면에도) → 자세히 → 사진 3장 → 급함 → 이름 → 확인창 → 보내기) · 📋 내 요청(uid 로 찾음, 진행 단계 표시, 완료면 [👍 해결됐어요]/[🔁 아직 안 돼요], 접수면 [요청 취소]) · 🏫 전체 현황(열린 요청 + 🗂️ 지난 기록 찾기 — 🔎 단추·Enter, 많이 나온 장소 칩, 20개씩 더 보기). `?loc=장소` 면 장소를 미리 고름(교실 QR). 같은 장소·기기에 열린 요청이 있으면 ⚠️ 안내(보내기는 막지 않음). 이름은 `rp_name` 에 기억 |
 | `staff.html` + `js/staff.js` + `css/staff.css` | **처리자(업무담당·기사님)**. PIN + 이름 고르기 로그인 — 👑 관리자 PIN(설정·삭제·가져오기·PIN 바꾸기) / 🧰 처리자 PIN(기사님, 처리 대기·전체 기록만, ⚙️ 탭 숨김). 관리자 PIN 이 없던 예전 데이터면 대기판에 '관리자 PIN 정하기' 안내(`setAdminPin`). 📥 처리 대기(요약 5칸, 필터, 급함 → 오래된 순, 경과일 배지, 미확인 빨간 점) · 🗂️ 전체 기록(🔎 찾기·상태·기간, CSV 받기) · 이관 전이면 대기판·전체 기록에 📦 가져오기 안내 · ⚙️ 설정(주소·교실 QR 인쇄·텔레그램 GAS 주소·장소·기기/증상·처리자 이름·자동 종결 일수·학교 이름·PIN 바꾸기·📦 구글설문 가져오기·🛡️ 규칙 확인). `?id=` 면 그 요청을 바로 엶(텔레그램 링크) |
 | `setup.html` + `js/setup.js` + `css/setup.css` | 다른 학교 공유용: `#guide` 소개 / `#connect` Firebase 연결 → 처리판 주소 |
+| `ledger.html` + `js/ledger.js` + `js/ledger-db.js` + `css/ledger.css` | **📒 기기 장부**(2026-12-29). 정보화기기를 한 대씩 관리(위치·연식·내용연수·이력). 선생님: 처음 한 번 성함·우리 반·맡은 실(직책) → 🏠 내 교실(✅ 확인 = 대장 작성, 🔧 수리 신청, 토너 신청) · 📋 내 신청 · 💼 노트북(빌릴 수 있는 것만 보고 신청). 관리자(👑 관리자 PIN, 처리판과 같은 `hosts` 방식): 📊 현황(종류별) · 🗂️ 목록(실별·종류별) · 📷 촬영 · 💼 노트북 대여·반납 · ⚙️ 관리(신청함·제출 반영·실/직책 목록·내용연수 표·CSV·처음 한 번 조사 자료 가져오기). 자세한 규칙은 아래 **6. 기기 장부** |
 | `js/common.js` | 공통(일반 스크립트): fbReady·toast·store·esc·openModal·**ask**(확인창, 글 칸·빠른 칩), **STATUS·ACT**, 기본 장소·기기·증상(`DEF_LOCS`, `DEF_DEVS`), `cfgOf`, `devOf`, 날짜(`fmtDT`, `daysSince`, `ago`, `ageBadge`), `viewSt`, `reqLine`, **`TIPS`·`tipsFor`**(기기 → 증상 → 먼저 해 볼 것, 없으면 다른 기기의 같은 증상 → 기기 기본 `_`), **`shrinkPhoto`**(긴 변 1280 JPEG, 69만 자 넘으면 더 줄임), **`notify`**(GAS 로 id 만 보냄), CSV 도구 |
 | `js/fb.js` | Firebase 연결(모듈). 다른 파일은 `window.FB` 만 쓴다. 저장 키 `rp_fb`. `FB.onLast(p, n, cb)` = at 순 최근 n개, `FB.key(p)` = push 키만 |
 | `js/config.js` | `DEFAULT_FB` 연결 코드 (비밀 아님) |
-| `database.rules.json` | 보안 규칙. **바꾸면 콘솔에 다시 게시** + 맨 끝 `_rv/{버전}` 과 staff.js `RULES_VER` 을 함께 올린다 |
+| `database.rules.json` | 보안 규칙. **바꾸면 콘솔에 다시 게시** + 맨 끝 `_rv/{버전}` 과 staff.js `RULES_VER` 을 함께 올린다(예전 버전 키는 지우지 않는다 — 캐시된 화면이 경고를 띄우지 않게). 규칙 정규식에 한글을 쓰지 않는다 |
 | `gas/notify.gs` | 텔레그램 중계기(구글 앱스 스크립트). 맨 위에 설치 순서. 토큰은 스크립트 속성에만 |
 | `data/legacy.json` | 2026 구글설문 44건 이관 자료 ← `python3 tools/make-legacy.py tools/legacy-source.txt data/legacy.json` |
 
@@ -77,6 +78,30 @@ _rv/{RULES_VER}      데이터 없음. 규칙 버전 확인용
 - 처리자 설정 탭도 config 가 바뀔 때 다시 그리지 않는다(고치던 값 보호).
 - Firebase SDK 가 거부하는 것: 한 update 안 겹치는 경로, `undefined`, 키의 `. # $ [ ] /`. 지우기는 `null`.
 - 완료 처리 사진은 요청마다 합쳐서 3장(fph ≤ 3) — 재요청 뒤 다시 완료할 때 남은 장수만 받는다.
+
+## 6. 기기 장부 (ledger.html)
+
+```
+ldg/devs/{id}        기기 한 대 {t(pc|nb|monitor|tv|board|proj|print|copier|etc), st(unk 미확인|ok 확인됨|keep 보관|cand 불용 검토|gone 불용 완료),
+                     loc?, seat?(자리·직책), no?, mk?, md?, sn?, yr?, mfg?, acq?(취득일 = 내용연수 기준), price?, rent?, fix?, memo?, ph?, at, up}
+ldg/dlogs/{id}/{키}   기기 이력 {at, who, a, t?}   선생님은 새 줄(sub·rep·toner)만
+ldg/dph/{id}         라벨 사진 {d, at}            기기 카드를 열 때만 받는다
+ldg/places           실 목록(배열) [{n, g(학급|특별실|일반실), seats?:[직책…]}]
+ldg/life/{종류}       내용연수 표 {y, ok?, src?}    조달청 고시 「내용연수」 별표 1. 숫자를 코드에 못 박지 않는다
+ldg/apv              관리자만 읽음 {ap:{실 이름:AP 번호}, pv:{기기 id:프라이버시아이}}
+ldg/loans/{id}       노트북 대여 {who, mk?, from?, to?(반납일), dev?, memo?, by?, at}
+ldg/subs/{id}        선생님 제출 {dev?, loc, t, seat?, v:{mk,md,sn,yr,memo}, ph?, who, by, at} → 관리자가 반영하면 지운다(+ ldg/sph/{id} 사진)
+ldg/ureqs/{id}       토너·대여 신청 {k(toner|loan), dev?, loc?, t, txt?, qty?, md?, from?, to?, nbm?, who, by, at, st(new|done|no|cancel), res?}
+reqs/{id}.did        수리 신청은 따로 만들지 않고 **기존 수리요청(reqs)에 기기 번호(did)를 달아** 접수한다(seq·logs·텔레그램 그대로)
+```
+- **상태 흐름**: 조사 자료에서 옮긴 기기는 `unk` → 선생님 ✅ 확인(제출 `subs`) → 관리자 [장부에 반영] → `ok`. 관리자가 직접 확인하면 바로 `ok`. '수리 중'은 저장하지 않고 `reqs` 에 `did` 로 열린 건(new·prog·hold)이 있으면 화면에서 붙인다.
+- **쓰는 방법 두 가지**(ledger-db.js): 선생님은 `addSub·addReq·cancelReq·addRep` 가 정해진 칸에 바로 쓴다. 관리자는 화면이 `S` 를 먼저 고치고 `render()` 때마다 `commit()` 이 서버에서 받은 모습(SNAP)과 **달라진 기록만** 한 번에 쓴다 → 관리자 기능을 더할 때는 `S` 만 고치고 `render()` 하면 저장된다. `commit` 은 그 칸을 한 번이라도 받은 뒤에만 쓴다(빈 값으로 덮어쓰기 방지).
+- **내용연수**: 취득일(`acq`)이 있으면 날짜까지, 없으면 연식(`yr`)으로 계산하고 '추정'이라고 표시. 지나도 쓸 수 있으면 계속 쓰는 것이 원칙이라 '불용 검토 가능'으로만 보여 준다.
+- **자리(직책)**: 기기의 `seat` 과 `places[].seats` 를 합쳐 보여 준다. '학생 01'~'학생 34'처럼 끝 번호만 다른 자리는 한 묶음(`seatKey`). 직책 이름은 숫자로 끝나면 안 된다.
+- **선생님 설정**(성함·우리 반·맡은 실·직책)은 그 기기의 `lg_me`(localStorage)에만 둔다. 서버에 사람 명단을 만들지 않는다.
+- **조사 자료는 저장소에 올리지 않는다**(공개 저장소). ⚙️ 관리 → 처음 한 번 `기기장부-가져오기.json` 파일을 골라 넣는다(`importSeed`, 장부가 비어 있을 때만).
+- **아직 연결 안 한 것**: 라벨 사진 글자 읽기(`DB.R.readLabel` — 지금은 사진만 붙음), 물품대장(취득일) 합치기, 수리 요청 화면(index.html)에서 기기 고르기.
+- 선생님 화면에는 전체 현황·목록 탭을 두지 않는다(자기 실과 신청만). 임대 기기도 토너는 학교가 사므로 토너 단추는 프린터·복사기 모두에 둔다.
 
 ## 디자인 기준 (2026-12-20 Apple 디자인 검토)
 - 흰 글씨 버튼·배지는 배경 대비 4.5:1 이상. 밝은 초록·민트·주황·분홍 바탕에는 진한 글씨를 쓰거나 바탕을 어둡게 한다.

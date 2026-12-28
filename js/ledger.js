@@ -1,0 +1,986 @@
+/**
+ * 기기 장부 (ledger.html) — 정보화기기 위치·연식·내용연수를 기기 한 대씩 관리한다
+ *
+ *  - 선생님: 처음 한 번 성함·우리 반·맡은 실(직책) → 🏠 내 교실(기기 확인·수리 신청·토너 신청) · 📋 내 신청 · 💼 노트북 대여 신청
+ *  - 👑 관리자(정보담당, 수리 처리판과 같은 관리자 PIN): 📊 현황 · 🗂️ 목록(실별·종류별) · 📷 촬영 · 💼 노트북 · ⚙️ 관리
+ *  - 기기 상태: unk 미확인(조사 자료에서 옮김) → ok 확인됨 / keep 보관 / cand 불용 검토 / gone 불용 완료
+ *    '수리 중'은 따로 저장하지 않고, 수리요청(reqs)에 이 기기 번호(did)로 열린 건이 있으면 화면에서 붙여 보여 준다
+ *  - 내용연수: 취득일이 있으면 날짜까지, 없으면 연식으로 '추정'이라고 표시한다 (기준은 취득일)
+ *
+ * 이 파일은 화면과 '이 기기 안의 값(S)'만 다룬다. 저장은 DB.R(ledger-db.js = Firebase)이 맡는다.
+ *   선생님이 하는 일(제출·신청)은 DB.R 의 함수가 바로 쓰고,
+ *   관리자가 고친 것은 화면을 그릴 때마다 DB.commit() 이 '바뀐 것만' 찾아 한 번에 쓴다.
+ */
+'use strict';
+
+/* ── 기기 종류 ── */
+var TYPES = {
+  pc:      { l: '컴퓨터',   i: '💻', rep: 'pc' },
+  nb:      { l: '노트북',   i: '💼', rep: 'tab' },
+  monitor: { l: '모니터',   i: '🖥️', rep: 'monitor' },
+  tv:      { l: 'TV',       i: '📺', rep: 'tv' },
+  board:   { l: '전자칠판', i: '🧑‍🏫', rep: 'board' },
+  proj:    { l: '빔프로젝터', i: '📽️', rep: 'tv' },
+  print:   { l: '프린터',   i: '🖨️', rep: 'print' },
+  copier:  { l: '복사기',   i: '📠', rep: 'print' },
+  etc:     { l: '기타',     i: '🧰', rep: 'etc' }
+};
+var TYPE_ORDER = ['pc', 'nb', 'monitor', 'tv', 'board', 'proj', 'print', 'copier', 'etc'];
+
+/* ── 내용연수 표 (조달청 고시 「내용연수」 기준. ok=false 는 현행 별표 대조 전, y=0 은 아직 안 넣음) ──
+   관리 탭에서 고칠 수 있다. 고시는 3년마다 다시 검토되므로 숫자를 코드에 못 박지 않는다 */
+var DEF_LIFE = {
+  pc:      { y: 5, ok: true,  src: '2025.1.1. 시행 고시' },
+  nb:      { y: 6, ok: true,  src: '2025.1.1. 시행 고시' },
+  tv:      { y: 9, ok: false, src: '2023년 보도 기준 — 현행 별표 확인 필요' },
+  monitor: { y: 0, ok: false, src: '' },
+  board:   { y: 0, ok: false, src: '' },
+  proj:    { y: 0, ok: false, src: '' },
+  print:   { y: 0, ok: false, src: '' },
+  copier:  { y: 0, ok: false, src: '' },
+  etc:     { y: 0, ok: false, src: '' }
+};
+
+var DSTAT = {
+  unk:  { l: '미확인',    c: 'unk' },
+  ok:   { l: '확인됨',    c: 'ok' },
+  keep: { l: '보관',      c: 'keep' },
+  cand: { l: '불용 검토', c: 'cand' },
+  gone: { l: '불용 완료', c: 'gone' }
+};
+var LOG_ACT = { seed: '조사 자료에서 옮김', sub: '촬영 제출', ok: '확인', edit: '고침', move: '위치 옮김', st: '상태 바꿈', loan: '대여', back: '반납', add: '새로 등록', rep: '수리 신청', fix: '수리 완료', toner: '토너' };
+
+/* ────────────── 계산 (화면과 떨어져 있어서 node 로 시험할 수 있다) ────────────── */
+function ymd(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+function parseYmd(s) { var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ''); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; }
+/** 취득일 + n년. 2월 29일처럼 없는 날은 그 달 마지막 날로 */
+function addYears(d, n) {
+  var r = new Date(d.getFullYear() + n, d.getMonth(), d.getDate());
+  if (r.getMonth() !== d.getMonth()) r = new Date(d.getFullYear() + n, d.getMonth() + 1, 0);
+  return r;
+}
+/**
+ * 내용연수 상태
+ *  k: rent(임대) | nolife(표에 연수 없음) | nodate(취득일·연식 없음) | exact(취득일 기준) | est(연식 기준 추정)
+ *  s: over 경과 | soon 1년 안 도래 | ok 여유 | '' 알 수 없음
+ */
+function lifeOf(d, life, now) {
+  now = now || new Date();
+  if (d.rent) return { k: 'rent', s: '', t: '임대 — 학교 물품 아님' };
+  var L = (life || DEF_LIFE)[d.t] || {}, y = Number(L.y) || 0;
+  if (!y) return { k: 'nolife', s: '', t: '내용연수 표에 아직 없음' };
+  var a = parseYmd(d.acq);
+  if (a) {
+    var due = addYears(a, y), days = Math.ceil((due - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
+    return { k: 'exact', y: y, due: ymd(due), days: days, s: days <= 0 ? 'over' : days <= 365 ? 'soon' : 'ok',
+      t: ymd(due) + (days <= 0 ? ' 도래 — ' + (-days) + '일 지남' : ' 도래 — ' + days + '일 남음') };
+  }
+  if (d.yr) {
+    var dy = Number(d.yr) + y, cy = now.getFullYear();
+    return { k: 'est', y: y, dueY: dy, s: dy < cy ? 'over' : dy <= cy + 1 ? 'soon' : 'ok',
+      t: dy + '년 중 도래' + (dy < cy ? ' — 지남' : dy === cy ? ' — 올해' : dy === cy + 1 ? ' — 내년' : '') + ' (연식 기준 추정)' };
+  }
+  return { k: 'nodate', y: y, s: '', t: '취득일·연식을 몰라요' };
+}
+/** 경제적 수리한계 = {70/100 − 사용기간/(내용연수×2)} × 취득가격 (경남 학교업무 도움자료 물품·불용 항목) */
+function repairLimit(d, life, now) {
+  var L = (life || DEF_LIFE)[d.t] || {}, y = Number(L.y) || 0, a = parseYmd(d.acq), p = Number(d.price) || 0;
+  if (!y || !a || !p) return null;
+  var used = Math.max(0, ((now || new Date()) - a) / (365.25 * 86400000));
+  return Math.max(0, Math.round((0.7 - used / (y * 2)) * p));
+}
+function devName(d) {
+  var T = TYPES[d.t] || TYPES.etc;
+  return T.l + (d.no ? ' ' + d.no + '번' : '') + ((d.mk || d.md) ? ' · ' + [d.mk, d.md].filter(Boolean).join(' ') : '');
+}
+function natCmp(a, b) { return String(a).localeCompare(String(b), 'ko', { numeric: true }); }
+
+if (typeof module !== 'undefined') module.exports = { lifeOf: lifeOf, addYears: addYears, repairLimit: repairLimit, DEF_LIFE: DEF_LIFE };
+
+/* ────────────── 이 기기 안의 값 ────────────── */
+var S = {
+  devs: {}, places: [], loans: {}, subs: {}, reqs: {}, reps: [], logs: {}, life: JSON.parse(JSON.stringify(DEF_LIFE)),
+  apv: { ap: {}, pv: {} },            // 관리자만 받는 값: 실별 AP 번호, PC별 프라이버시아이
+  photos: { dev: {}, sub: {} },      // 한 번 받은 사진은 여기 둔다
+  cfg: null,                          // 수리요청 앱 설정(config) — 텔레그램 알림 주소
+  state: 'load',                      // load 불러오는 중 | rules 규칙 미게시 | ok
+  isAdmin: false, admin: false,       // isAdmin = 관리자 PIN 통과, admin = 지금 관리자 화면을 보고 있음
+  me: null, draft: null, editMe: false,
+  tab: 'mine', room: '', lf: 'over', q: '', ht: '', view: 'room', back: null
+};
+
+/**
+ * 저장 창구. 먼저 S 를 고치고(화면이 바로 바뀜) DB.R 이 있으면 서버에도 쓴다.
+ * DB.R(원격)이 없으면 이 기기 안에서만 도는 연습 화면이 된다.
+ */
+var DB = {
+  R: null, uid: 'me', canFix: true,
+  newId: function (kind) { return DB.R ? DB.R.newId(kind) : kind.charAt(0) + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36); },
+  log: function (id, a, t) {
+    var e = { at: nowMs(), who: who(), a: a }; if (t) e.t = String(t).slice(0, 300);
+    (S.logs[id] = S.logs[id] || []).push(e);
+    if (DB.R) DB.R.log(id, e);
+  },
+  /** 기기 고치기(관리자). 빈 값은 그 칸을 지운다 */
+  saveDev: function (id, patch, a, t) {
+    var d = S.devs[id]; Object.keys(patch).forEach(function (k) { if (patch[k] === '' || patch[k] == null) delete d[k]; else d[k] = patch[k]; });
+    d.up = nowMs(); DB.log(id, a, t); return Promise.resolve();
+  },
+  addDev: function (d) { var id = DB.newId('dev'); d.id = id; d.at = d.up = nowMs(); S.devs[id] = d; DB.log(id, 'add'); return Promise.resolve(id); },
+  /** 선생님 제출. photo 는 data URL(없으면 '') */
+  addSub: function (s, photo) {
+    s.id = DB.newId('sub'); s.at = nowMs(); s.by = DB.uid; if (photo) { s.ph = true; S.photos.sub[s.id] = photo; }
+    S.subs[s.id] = s;
+    if (s.dev) (S.logs[s.dev] = S.logs[s.dev] || []).push({ at: s.at, who: s.who, a: 'sub' });
+    return DB.R ? DB.R.addSub(s, photo) : Promise.resolve();
+  },
+  dropSub: function (id) { delete S.subs[id]; delete S.photos.sub[id]; return Promise.resolve(); },
+  saveLoan: function (id, patch) { var l = S.loans[id] || (S.loans[id] = { id: id, at: nowMs() }); Object.keys(patch).forEach(function (k) { if (patch[k] === '' || patch[k] == null) delete l[k]; else l[k] = patch[k]; }); return Promise.resolve(); },
+  /** 토너·노트북 대여 신청(선생님) */
+  addReq: function (r) {
+    r.id = DB.newId('req'); r.at = nowMs(); r.st = 'new'; r.who = meLabel(); r.by = DB.uid; S.reqs[r.id] = r;
+    return DB.R ? DB.R.addReq(r) : Promise.resolve(r.id);
+  },
+  /** 신청 상태 바꾸기: 선생님은 자기 신청 취소만, 관리자는 처리(완료·반려) */
+  saveReq: function (id, patch) {
+    Object.keys(patch).forEach(function (k) { S.reqs[id][k] = patch[k]; });
+    return (DB.R && !S.isAdmin) ? DB.R.cancelReq(id) : Promise.resolve();
+  },
+  /** 수리 신청: 수리요청 앱(reqs)에 기기 번호(did)를 달아 접수한다 → {id, no} */
+  addRep: function (q) {
+    if (DB.R) return DB.R.addRep(q);
+    var r = { id: DB.newId('rep'), no: S.reps.length + 1, loc: q.loc, dev: q.dev, did: q.did, sym: q.sym, txt: q.txt, urg: q.urg, at: nowMs(), st: 'new', by: DB.uid, name: S.me.name };
+    S.reps.push(r); (S.logs[q.did] = S.logs[q.did] || []).push({ at: r.at, who: r.name, a: 'rep', t: q.sym });
+    return Promise.resolve(r);
+  },
+  photo: function (kind, id) { return S.photos[kind][id] ? Promise.resolve(S.photos[kind][id]) : DB.R ? DB.R.photo(kind, id) : Promise.resolve(null); },
+  setPhoto: function (kind, id, data) { S.photos[kind][id] = data; return DB.R ? DB.R.setPhoto(kind, id, data) : Promise.resolve(); },
+  /** 기기 카드를 열기 전에 이력을 받아 온다 */
+  loadDev: function (id) { return DB.R ? DB.R.loadDev(id) : Promise.resolve(); },
+  /** 라벨 사진 글자 읽기 → {mk, md, sn, yr} 또는 null(못 읽음·아직 연결 안 함) */
+  readLabel: function (data, d) { return DB.R ? DB.R.readLabel(data, d) : Promise.resolve(null); },
+  login: function () { return DB.R ? DB.R.login() : Promise.resolve(true); },
+  commit: function () { return DB.R ? DB.R.commit() : Promise.resolve(); }
+};
+function nowMs() { return (typeof window !== 'undefined' && window.FB && window.FB.now) ? window.FB.now() : Date.now(); }
+function who() { return S.admin ? '정보담당' : (S.me ? S.me.name : '선생님'); }
+function isMine(x) { return !!x && x.by === DB.uid; }
+
+/* ────────────── 화면 공통 ────────────── */
+function all() { return Object.keys(S.devs).map(function (k) { return S.devs[k]; }); }
+function alive(d) { return d.st !== 'gone'; }
+var REP_OPEN = ['new', 'prog', 'hold'];
+var REPST = { 'new': ['접수', 'sub'], prog: ['처리 중', 'rep'], hold: ['보류', 'unk'], done: ['완료', 'ok'], closed: ['완료', 'ok'], rej: ['반려', 'unk'], cancel: ['취소', 'unk'] };
+/** 이 기기 번호(did)로 접수된 수리요청 */
+function repsOf(id) { return S.reps.filter(function (r) { return r.did === id; }).sort(function (a, b) { return b.at - a.at; }); }
+function repOpenFor(id) { return repsOf(id).filter(function (r) { return REP_OPEN.indexOf(r.st) >= 0; }); }
+/** 기기 번호가 없던 예전 요청: 같은 실·같은 종류로 잇는다(참고용) */
+function oldReps(d) {
+  var k = (TYPES[d.t] || {}).rep;
+  return S.reps.filter(function (r) { return !r.did && r.loc === d.loc && r.dev === k; }).sort(function (a, b) { return b.at - a.at; });
+}
+function pill(d) {
+  var s = DSTAT[d.st] || DSTAT.unk, h = '<span class="dp dp-' + s.c + '">' + s.l + '</span>';
+  if (repOpenFor(d.id).length) h += ' <span class="dp dp-rep">수리 중</span>';
+  if (d.rent) h += ' <span class="dp dp-keep">임대</span>';
+  return h;
+}
+function lifeTag(d) {
+  var L = lifeOf(d, S.life);
+  if (L.s === 'over') return '<span class="lt lt-over">내용연수 지남' + (L.k === 'est' ? '(추정)' : '') + '</span>';
+  if (L.s === 'soon') return '<span class="lt lt-soon">' + (L.k === 'exact' ? L.days + '일 남음' : L.dueY + '년 도래(추정)') + '</span>';
+  return '';
+}
+function devRow(d, opt) {
+  opt = opt || {};
+  var T = TYPES[d.t] || TYPES.etc, sub = [];
+  if (opt.loc && d.loc) sub.push(d.loc);
+  if (d.seat) sub.push(d.seat);
+  if (d.yr) sub.push(d.yr + '년식');
+  if (d.sn) sub.push('S/N ' + d.sn);
+  return '<button type="button" class="dv" data-dev="' + d.id + '"><span class="dv-i" aria-hidden="true">' + T.i + '</span>' +
+    '<span class="dv-m"><b>' + esc(devName(d)) + '</b><small>' + esc(sub.join(' · ')) + '</small></span>' +
+    '<span class="dv-r">' + lifeTag(d) + pill(d) + '</span></button>';
+}
+function bindDevs(root) { root.querySelectorAll('[data-dev]').forEach(function (b) { b.onclick = function () { openDev(b.dataset.dev); }; }); }
+/** <img data-ph="dev:아이디"> 를 찾아 사진을 받아 넣는다(목록은 가볍게, 사진은 보일 때만) */
+function loadPhotos(root) {
+  root.querySelectorAll('img[data-ph]').forEach(function (im) {
+    var p = im.dataset.ph.split(':'); DB.photo(p[0], p[1]).then(function (d) { if (d) im.src = d; else im.alt = '사진을 불러오지 못했어요'; });
+  });
+}
+var BLANK = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
+
+var TABS_T = [['mine', '🏠 내 교실'], ['reqs', '📋 내 신청'], ['nb', '💼 노트북']];   // 선생님은 자기 실과 신청만 (2026-12-28 결정)
+var TABS_A = [['home', '📊 현황'], ['rooms', '🗂️ 목록'], ['shoot', '📷 촬영'], ['nb', '💼 노트북'], ['admin', '⚙️ 관리']];
+
+function render() {
+  var m = $('main'), nav = $('tabs');
+  $('btnRole').textContent = S.admin ? '선생님 화면' : '👑 관리자';
+  $('who').textContent = S.admin ? '👑 관리자 — 고치기·반영·신청 처리' : S.me ? S.me.name + ' 선생님' : '정보화기기';
+  if (S.state !== 'ok') { nav.classList.add('hidden'); drawState(m); return; }
+  if (S.isAdmin) DB.commit();   // 관리자가 고친 것을 서버에 쓴다(바뀐 것만)
+  var setup = !S.admin && (!S.me || S.editMe), tabs = S.admin ? TABS_A : TABS_T;
+  if (!tabs.some(function (t) { return t[0] === S.tab; })) S.tab = tabs[0][0];
+  var nA = Object.keys(S.subs).length + reqList(function (r) { return r.st === 'new'; }).length;
+  var nT = reqList(function (r) { return isMine(r) && r.st === 'new'; }).length + S.reps.filter(function (r) { return isMine(r) && REP_OPEN.indexOf(r.st) >= 0; }).length;
+  nav.classList.toggle('hidden', setup);
+  $('tabsIn').innerHTML = tabs.map(function (t) {
+    var n = t[0] === 'admin' ? nA : t[0] === 'reqs' ? nT : 0;
+    return '<button type="button" data-tab="' + t[0] + '" class="' + (t[0] === S.tab ? 'on' : '') + '">' + t[1] + (n ? '<span class="n">' + n + '</span>' : '') + '</button>';
+  }).join('');
+  nav.querySelectorAll('button').forEach(function (b) { b.onclick = function () { go(b.dataset.tab); }; });
+  if (!S.admin && !S.places.length) { nav.classList.add('hidden'); m.innerHTML = '<div class="empty"><b>🧰</b>아직 준비 중이에요.<br>정보담당 선생님이 기기 목록을 넣으면 쓸 수 있어요.</div>'; return; }
+  if (setup) { drawSetup(m); return; }
+  ({ mine: drawMine, reqs: drawReqs, home: drawHome, rooms: drawRooms, shoot: drawShoot, nb: drawNb, admin: drawAdmin })[S.tab](m);
+  if (S.tab !== 'mine') bindDevs(m); else m.querySelectorAll('.dv-open[data-dev]').forEach(function (b) { b.onclick = function () { openDev(b.dataset.dev); }; });
+  loadPhotos(m);
+}
+/** 서버 값이 바뀌어서 다시 그릴 때: 무언가 적고 있으면 끝날 때까지 기다린다(적던 글·커서 보호) */
+var _rt = 0;
+function dataChanged() {
+  clearTimeout(_rt);
+  _rt = setTimeout(function tick() {
+    var a = document.activeElement;
+    if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && $('main').contains(a)) { _rt = setTimeout(tick, 1200); return; }
+    render();
+  }, 60);
+}
+function go(tab) { S.tab = tab; S.back = null; render(); window.scrollTo(0, 0); }
+function drawState(m) {
+  m.innerHTML = S.state === 'load' ? '<div class="loading">불러오는 중…</div>' :
+    '<section class="card"><h2 class="h2">🛡️ 보안 규칙을 새로 게시해야 해요</h2><p>기기 장부는 새 저장 칸(<code>ldg</code>)을 써요. Firebase에 게시된 규칙이 예전 것이라 아직 읽을 수 없어요.</p>' +
+    '<ol class="steps-ol"><li>수리 처리판 → ⚙️ 설정 → <b>🛡️ 규칙 확인</b>에서 [규칙 복사]를 눌러요. (또는 저장소의 <code>database.rules.json</code> 내용을 복사)</li><li>Firebase 콘솔 → Realtime Database → <b>규칙</b> 탭에 붙여 넣고 <b>게시</b>를 눌러요.</li><li>이 화면을 새로고침해요.</li></ol>' +
+    '<div class="row end"><button type="button" class="btn main" onclick="location.reload()">새로고침</button></div></section>';
+}
+
+/* ────────────── 📊 현황 ────────────── */
+function drawHome(m) {
+  var every = all().filter(alive), has = TYPE_ORDER.filter(function (t) { return every.some(function (d) { return d.t === t; }); });
+  if (S.ht && has.indexOf(S.ht) < 0) S.ht = '';
+  var ds = S.ht ? every.filter(function (d) { return d.t === S.ht; }) : every, own = ds.filter(function (d) { return !d.rent; });
+  var LS = S.ht ? (S.life[S.ht] || {}) : null;
+  var conf = ds.filter(function (d) { return d.st !== 'unk'; }).length;
+  var over = own.filter(function (d) { return lifeOf(d, S.life).s === 'over'; });
+  var soon = own.filter(function (d) { return lifeOf(d, S.life).s === 'soon'; });
+  var noDate = own.filter(function (d) { var k = lifeOf(d, S.life).k; return k === 'est' || k === 'nodate'; }).length;
+  var pct = ds.length ? Math.round(conf / ds.length * 100) : 0;
+  var byT = TYPE_ORDER.map(function (t) {
+    var a = every.filter(function (d) { return d.t === t; }); if (!a.length) return '';
+    var o = a.filter(function (d) { return lifeOf(d, S.life).s === 'over'; }).length, L = S.life[t] || {};
+    return '<tr class="pick' + (S.ht === t ? ' on' : '') + '" data-ht="' + t + '" tabindex="0" role="button" aria-label="' + TYPES[t].l + '만 보기"><td>' + TYPES[t].i + ' ' + TYPES[t].l + '</td><td class="num">' + a.length + '</td><td class="num">' +
+      a.filter(function (d) { return d.st !== 'unk'; }).length + '</td><td class="num">' + (L.y ? L.y + '년' + (L.ok ? '' : ' <span class="tag">확인 전</span>') : '<span class="tag">미입력</span>') +
+      '</td><td class="num">' + (L.y ? (o || '–') : '–') + '</td></tr>';
+  }).join('');
+  var list = S.lf === 'over' ? over : soon;
+  list = list.slice().sort(function (a, b) { return (a.yr || 9999) - (b.yr || 9999) || natCmp(a.loc, b.loc); });
+  m.innerHTML =
+    '<div class="chips sm types" role="group" aria-label="기기 종류 고르기"><button type="button" class="chip' + (S.ht ? '' : ' on') + '" data-ht="">전체 ' + every.length + '</button>' +
+      has.map(function (t) { return '<button type="button" class="chip' + (S.ht === t ? ' on' : '') + '" data-ht="' + t + '">' + TYPES[t].i + ' ' + TYPES[t].l + ' ' + every.filter(function (d) { return d.t === t; }).length + '</button>'; }).join('') + '</div>' +
+    '<div class="sum">' +
+      '<div class="sum-b"><span>' + (S.ht ? TYPES[S.ht].l : '전체 기기') + '</span><b>' + ds.length + '</b><small class="muted">임대 ' + (ds.length - own.length) + '대 포함</small></div>' +
+      '<div class="sum-b"><span>확인 끝남</span><b>' + pct + '<i>%</i></b><div class="bar"><u style="width:' + pct + '%"></u></div><small class="muted">' + conf + ' / ' + ds.length + '대</small></div>' +
+      '<button type="button" class="sum-b' + (S.lf === 'over' ? ' on' : '') + '" data-lf="over"><span>내용연수 지남</span><b>' + over.length + '</b><small class="muted">불용 검토 가능</small></button>' +
+      '<button type="button" class="sum-b' + (S.lf === 'soon' ? ' on' : '') + '" data-lf="soon"><span>1년 안 도래</span><b>' + soon.length + '</b><small class="muted">내년 예산에 참고</small></button>' +
+    '</div>' +
+    (LS && !LS.y ? '<div class="note warn">' + TYPES[S.ht].l + '은(는) 내용연수 표에 아직 숫자가 없어서 지남·도래를 계산하지 못해요. 관리 탭의 내용연수 표에 넣으면 바로 계산돼요.</div>' : '') +
+    (noDate ? '<div class="note soft">취득일이 없는 기기 <b>' + noDate + '대</b>는 연식으로 <b>추정</b>했어요. 물품대장의 취득일을 넣으면 날짜까지 정확해져요. 내용연수가 지나도 쓸 수 있으면 계속 쓰는 것이 원칙이에요.</div>' : '') +
+    '<section class="card"><h2 class="h2">' + (S.lf === 'over' ? '내용연수가 지난 ' : '1년 안에 도래하는 ') + (S.ht ? TYPES[S.ht].l : '기기') + ' <small>' + list.length + '대</small></h2>' +
+      (list.length ? '<div class="dvs">' + list.map(function (d) { return devRow(d, { loc: 1 }); }).join('') + '</div>' : '<div class="empty"><b>👍</b>해당하는 기기가 없어요</div>') + '</section>' +
+    '<section class="card"><h2 class="h2">종류별 <small>줄을 누르면 그 종류만 봐요</small></h2><div class="tb-wrap"><table class="tb"><thead><tr><th>종류</th><th class="num">대수</th><th class="num">확인</th><th class="num">내용연수</th><th class="num">지남</th></tr></thead><tbody>' + byT + '</tbody></table></div></section>';
+  m.querySelectorAll('[data-lf]').forEach(function (b) { b.onclick = function () { S.lf = b.dataset.lf; render(); }; });
+  m.querySelectorAll('[data-ht]').forEach(function (b) {
+    var pick = function () { S.ht = (S.ht === b.dataset.ht && b.tagName === 'TR') ? '' : b.dataset.ht; render(); window.scrollTo(0, 0); };
+    b.onclick = pick; b.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } };
+  });
+}
+
+/* ────────────── 🏫 교실별 ────────────── */
+function roomDevs(n) { return all().filter(function (d) { return alive(d) && d.loc === n; }).sort(function (a, b) { return TYPE_ORDER.indexOf(a.t) - TYPE_ORDER.indexOf(b.t) || natCmp(a.seat || '', b.seat || ''); }); }
+function drawRooms(m) {
+  var q = S.q.trim(), h = '<div class="find-row"><input id="q" type="search" placeholder="교실·모델·시리얼로 찾기" value="' + esc(S.q) + '" aria-label="찾기"></div>' +
+    (q ? '' : '<div class="seg view"><button type="button" data-view="room" class="' + (S.view === 'room' ? 'on' : '') + '">🏫 실별</button><button type="button" data-view="type" class="' + (S.view === 'type' ? 'on' : '') + '">🧩 기기 종류별</button></div>');
+  if (q) {
+    var hit = all().filter(function (d) { return [d.loc, d.seat, d.mk, d.md, d.sn, TYPES[d.t].l, d.memo].join(' ').toLowerCase().indexOf(q.toLowerCase()) >= 0; });
+    h += '<section class="card"><h2 class="h2">찾은 기기 <small>' + hit.length + '대</small></h2>' + (hit.length ? '<div class="dvs">' + hit.slice(0, 80).map(function (d) { return devRow(d, { loc: 1 }); }).join('') + '</div>' + (hit.length > 80 ? '<p class="hint">80대까지만 보여요. 낱말을 더 적어 주세요.</p>' : '') : '<div class="empty"><b>🔎</b>찾는 기기가 없어요</div>') + '</section>';
+  } else if (S.view === 'type') {
+    h += '<div class="rooms">' + TYPE_ORDER.map(function (t) {
+      var ds = typeDevs(t); if (!ds.length) return '';
+      var c = ds.filter(function (d) { return d.st !== 'unk'; }).length, o = ds.filter(function (d) { return lifeOf(d, S.life).s === 'over'; }).length, pc = Math.round(c / ds.length * 100);
+      var nr = {}; ds.forEach(function (d) { if (d.loc) nr[d.loc] = 1; });
+      return '<button type="button" class="room" data-type="' + t + '"><b>' + TYPES[t].i + ' ' + TYPES[t].l + '</b><span>' + ds.length + '대 · ' + Object.keys(nr).length + '곳' + (o ? ' · <em>지남 ' + o + '</em>' : '') + '</span>' +
+        '<div class="bar"><u style="width:' + pc + '%"></u></div><small>확인 ' + c + ' / ' + ds.length + '</small></button>';
+    }).join('') + '</div>';
+  } else {
+    ['학급', '특별실', '일반실'].forEach(function (g) {
+      var ps = S.places.filter(function (p) { return p.g === g; }); if (!ps.length) return;
+      h += '<h2 class="h2 out">' + g + '</h2><div class="rooms">' + ps.map(function (p) {
+        var ds = roomDevs(p.n), c = ds.filter(function (d) { return d.st !== 'unk'; }).length, o = ds.filter(function (d) { return lifeOf(d, S.life).s === 'over'; }).length;
+        var pc = ds.length ? Math.round(c / ds.length * 100) : 0;
+        return '<button type="button" class="room" data-room="' + esc(p.n) + '"><b>' + esc(p.n) + '</b><span>' + ds.length + '대' + (o ? ' · <em>지남 ' + o + '</em>' : '') + '</span>' +
+          '<div class="bar"><u style="width:' + pc + '%"></u></div><small>확인 ' + c + ' / ' + ds.length + '</small></button>';
+      }).join('') + '</div>';
+    });
+  }
+  m.innerHTML = h;
+  var inp = $('q'); inp.oninput = function () { S.q = inp.value; clearTimeout(inp._t); inp._t = setTimeout(function () { render(); var n = $('q'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 250); };
+  m.querySelectorAll('[data-room]').forEach(function (b) { b.onclick = function () { openRoom(b.dataset.room); }; });
+  m.querySelectorAll('[data-type]').forEach(function (b) { b.onclick = function () { openType(b.dataset.type); }; });
+  m.querySelectorAll('[data-view]').forEach(function (b) { b.onclick = function () { S.view = b.dataset.view; render(); }; });
+}
+function typeDevs(t) { return all().filter(function (d) { return alive(d) && d.t === t; }).sort(function (a, b) { return (a.no || 0) - (b.no || 0) || natCmp(a.loc || 'ㅎ', b.loc || 'ㅎ') || natCmp(a.seat || '', b.seat || ''); }); }
+/** 한 종류의 기기를 교실 묶음으로 보여 준다. f: '' 전체 | over 내용연수 지남 | unk 미확인 */
+function openType(t, f) {
+  f = f || '';
+  var allT = typeDevs(t), ds = allT.filter(function (d) { return f === 'over' ? lifeOf(d, S.life).s === 'over' : f === 'unk' ? d.st === 'unk' : true; });
+  var cnt = { '': allT.length, over: allT.filter(function (d) { return lifeOf(d, S.life).s === 'over'; }).length, unk: allT.filter(function (d) { return d.st === 'unk'; }).length };
+  var by = {}, order = []; ds.forEach(function (d) { var k = d.loc || '보관·대여'; if (!by[k]) { by[k] = []; order.push(k); } by[k].push(d); });
+  var md = openModal('<h3>' + TYPES[t].i + ' ' + TYPES[t].l + ' <small class="muted">' + allT.length + '대</small></h3>' +
+    '<div class="chips sm">' + [['', '전체'], ['over', '내용연수 지남'], ['unk', '미확인']].map(function (x) { return '<button type="button" class="chip' + (f === x[0] ? ' on' : '') + '" data-f="' + x[0] + '">' + x[1] + ' ' + cnt[x[0]] + '</button>'; }).join('') + '</div>' +
+    (ds.length ? order.map(function (k) { return '<h4 class="h4">' + esc(k) + ' <small>' + by[k].length + '대</small></h4><div class="dvs">' + by[k].map(function (d) { return devRow(d); }).join('') + '</div>'; }).join('') : '<div class="empty"><b>👍</b>해당하는 기기가 없어요</div>'), { wide: true });
+  md.el.querySelectorAll('[data-f]').forEach(function (b) { b.onclick = function () { md.close(); openType(t, b.dataset.f); }; });
+  md.el.querySelectorAll('[data-dev]').forEach(function (x) { x.onclick = function () { md.close(); S.back = function () { openType(t, f); }; openDev(x.dataset.dev); }; });
+}
+function openRoom(n) {
+  var p = S.places.filter(function (x) { return x.n === n; })[0] || {}, ds = roomDevs(n);
+  var md = openModal('<h3>' + esc(n) + ' <small class="muted">' + ds.length + '대</small></h3>' +
+    (S.admin && S.apv.ap[n] ? '<p class="hint">AP 번호 ' + esc(S.apv.ap[n]) + ' <span class="tag">관리자만 보임</span></p>' : '') +
+    (ds.length ? '<div class="dvs">' + ds.map(function (d) { return devRow(d); }).join('') + '</div>' : '<div class="empty"><b>📦</b>등록된 기기가 없어요</div>') +
+    (S.admin ? '<div class="row end"><button type="button" class="btn main" id="rShoot">📷 이 교실 기기 확인하기</button></div>' : '<p class="hint">기기를 누르면 대신 확인하거나 수리·토너를 신청할 수 있어요.</p>'), { wide: true });
+  /* 기기 카드를 열 땐 이 창을 닫고, 카드를 닫으면 교실 목록을 새로 그려 다시 연다(고친 내용이 바로 보이게) */
+  md.el.querySelectorAll('[data-dev]').forEach(function (x) { x.onclick = function () { md.close(); S.back = function () { openRoom(n); }; openDev(x.dataset.dev); }; });
+  var rs = md.el.querySelector('#rShoot'); if (rs) rs.onclick = function () { md.close(); S.room = n; go('shoot'); };
+}
+
+/* ────────────── 📷 촬영 ────────────── */
+function drawShoot(m) {
+  if (!S.room) {
+    var h = '<section class="card"><h2 class="h2"><em class="stp">1</em> 어느 교실인가요?</h2>';
+    ['학급', '특별실', '일반실'].forEach(function (g) {
+      var ps = S.places.filter(function (p) { return p.g === g; }); if (!ps.length) return;
+      h += '<h4 class="h4">' + g + '</h4><div class="chips">' + ps.map(function (p) { return '<button type="button" class="chip" data-pick="' + esc(p.n) + '">' + esc(p.n) + '</button>'; }).join('') + '</div>';
+    });
+    m.innerHTML = h + '</section>';
+    m.querySelectorAll('[data-pick]').forEach(function (b) { b.onclick = function () { S.room = b.dataset.pick; render(); window.scrollTo(0, 0); }; });
+    return;
+  }
+  var ds = roomDevs(S.room), left = ds.filter(function (d) { return d.st === 'unk' && !subOf(d.id); }).length;
+  m.innerHTML = '<section class="card"><div class="bar-row"><h2 class="h2"><em class="stp">2</em> ' + esc(S.room) + ' 기기를 하나씩 찍어요</h2><button type="button" class="btn sm ghost" id="chg">교실 바꾸기</button></div>' +
+    '<p class="hint">기기 뒷면·옆면의 <b>라벨(모델명·시리얼이 적힌 스티커)</b>이 잘 보이게 찍어 주세요.' + (S.admin ? '' : ' 제출하면 정보담당이 확인한 뒤 장부에 들어가요.') + '</p>' +
+    (ds.length ? '<div class="dvs">' + ds.map(function (d) {
+      var T = TYPES[d.t], sb = subOf(d.id);
+      return '<div class="dv shoot"><span class="dv-i" aria-hidden="true">' + T.i + '</span><span class="dv-m"><b>' + esc(devName(d)) + '</b><small>' + esc([d.seat, d.yr ? d.yr + '년식' : ''].filter(Boolean).join(' · ')) + '</small></span>' +
+        '<span class="dv-r">' + (sb ? '<span class="dp dp-sub">제출함 — 확인 대기</span>' : d.st === 'unk' ? '<button type="button" class="btn sm main" data-shoot="' + d.id + '">📷 찍기</button>' : pill(d) + '<button type="button" class="btn sm ghost" data-shoot="' + d.id + '">다시 찍기</button>') + '</span></div>';
+    }).join('') + '</div>' : '<div class="empty"><b>📦</b>이 교실에 등록된 기기가 없어요</div>') +
+    '<div class="row end"><span class="muted grow">' + (left ? '아직 ' + left + '대 남았어요' : ds.length ? '이 교실은 다 했어요 👍' : '') + '</span><button type="button" class="btn ghost" id="addNew">＋ 목록에 없는 기기</button></div></section>';
+  $('chg').onclick = function () { S.room = ''; render(); };
+  $('addNew').onclick = function () { openShoot(null); };
+  m.querySelectorAll('[data-shoot]').forEach(function (b) { b.onclick = function () { openShoot(b.dataset.shoot); }; });
+}
+/* 종류별로 자주 보이는 제조사 — 목록에 없으면 '직접 적기' */
+var MAKERS = {
+  pc: ['삼성', 'LG', '주연테크', '대우루컴즈', '삼보', 'HP', '레노버'], nb: ['LG', '삼성', '레노버', 'HP', '애플'],
+  monitor: ['삼성', 'LG', '주연테크', '대우루컴즈', '알파스캔'], tv: ['삼성', 'LG', '대우루컴즈'], board: ['현대아이티', '삼성', 'LG', '아하'],
+  proj: ['엡손', '맥셀', '뷰소닉', '벤큐'], print: ['브라더', '삼성', '신도리코', '엡손', '캐논', 'HP'], copier: ['신도리코', '삼성', '쿄세라', '캐논', '후지'], etc: ['삼성', 'LG']
+};
+function makersOf(t) { return MAKERS[t] || MAKERS.etc; }
+function subOf(devId) { var r = null; Object.keys(S.subs).forEach(function (k) { if (S.subs[k].dev === devId) r = S.subs[k]; }); return r; }
+/** 기기 확인·정보 적기. 전부 선택 사항: 제조사 칩, 연식 고르기, 나머지는 접어 둠. 사진은 붙이기만 해도 된다 */
+function openShoot(id) {
+  var d = id ? S.devs[id] : { t: 'pc', loc: S.room }, isNew = !id, photo = '', busy = false;
+  var md = openModal('<h3>' + (isNew ? '목록에 없는 기기' : esc(devName(d))) + '</h3><p class="hint">' + esc(S.room) + (d.seat ? ' · ' + esc(d.seat) : '') + ' — 아는 것만 골라 주세요. 몰라도 그대로 누르면 “여기 있어요” 확인이 돼요.</p>' +
+    '<div class="shot"><label class="shot-add" id="shotL"><input type="file" accept="image/*" capture="environment" id="shotF" hidden><b>📷</b>라벨 사진 찍기 <small>모델명·시리얼이 적힌 스티커 (선택)</small></label></div>' +
+    '<div id="shotForm"></div>');
+  var cur = { mk: d.mk || '', yr: d.yr || '', md: d.md || '', sn: d.sn || '' }, keepNow = function () {};
+  function form(read) {
+    var f = md.el.querySelector('#shotForm'), t = isNew ? (cur.t || 'pc') : d.t, makers = makersOf(t), custom = cur.mk && makers.indexOf(cur.mk) < 0;
+    var Y = new Date().getFullYear(), years = ''; for (var y = Y; y >= 2008; y--) years += '<option value="' + y + '"' + (Number(cur.yr) === y ? ' selected' : '') + '>' + y + '년</option>';
+    f.innerHTML = (read ? '<div class="note good">사진에서 읽은 값이에요. 틀린 곳만 고쳐 주세요.</div>' : '') +
+      (isNew ? '<div class="fld"><label for="fT">종류</label><select id="fT">' + TYPE_ORDER.map(function (k) { return '<option value="' + k + '"' + (k === t ? ' selected' : '') + '>' + TYPES[k].l + '</option>'; }).join('') + '</select></div>' : '') +
+      '<div class="fld"><span class="lbl">제조사 <small>(선택)</small></span><div class="chips sm" id="fMk" role="group" aria-label="제조사">' +
+        makers.map(function (m) { return '<button type="button" class="chip' + (cur.mk === m ? ' on' : '') + '" data-mk="' + esc(m) + '" aria-pressed="' + (cur.mk === m) + '">' + esc(m) + '</button>'; }).join('') +
+        '<button type="button" class="chip add' + (custom ? ' on' : '') + '" data-mk="*" aria-pressed="' + !!custom + '">직접 적기</button></div>' +
+        '<input id="fMkX" maxlength="30" placeholder="제조사 이름" aria-label="제조사 직접 적기" class="' + (custom ? '' : 'hidden') + '" value="' + esc(custom ? cur.mk : '') + '"></div>' +
+      '<div class="fld"><label for="fYr">연식 <small class="muted">(선택) 라벨의 제조연도</small></label><select id="fYr"><option value="">모르겠어요</option>' + years + '</select></div>' +
+      '<details class="more"' + (read || cur.md || cur.sn ? ' open' : '') + '><summary>모델명·시리얼·메모도 적기 (선택)</summary>' +
+        '<div class="f2"><div class="fld"><label for="fMd">모델명</label><input id="fMd" maxlength="40" value="' + esc(cur.md) + '"></div>' +
+        '<div class="fld"><label for="fSn">시리얼(S/N)</label><input id="fSn" maxlength="40" autocapitalize="characters" value="' + esc(cur.sn) + '"></div></div>' +
+        '<div class="fld"><label for="fMemo">메모</label><input id="fMemo" maxlength="100" placeholder="예: 교탁 아래, 라벨이 지워짐" value="' + esc(cur.memo || '') + '"></div></details>' +
+      '<div class="row end"><button type="button" class="btn main big" id="shotOk">' + (S.admin ? '장부에 넣기' : '제출하기') + '</button></div>';
+    var g = function (i) { var e = md.el.querySelector('#' + i); return e ? e.value.trim() : ''; };
+    var keep = keepNow = function () { cur.yr = g('fYr'); cur.md = g('fMd'); cur.sn = g('fSn'); cur.memo = g('fMemo'); if (!md.el.querySelector('#fMkX').classList.contains('hidden')) cur.mk = g('fMkX'); };
+    f.querySelectorAll('[data-mk]').forEach(function (b) {
+      b.onclick = function () {   // 다시 누르면 고른 것을 푼다(선택 사항이라)
+        keep();
+        if (b.dataset.mk === '*') { cur.mk = custom ? '' : ' '; } else cur.mk = cur.mk === b.dataset.mk ? '' : b.dataset.mk;
+        form(read); if (b.dataset.mk === '*' && cur.mk) md.el.querySelector('#fMkX').focus();
+      };
+    });
+    if (isNew) f.querySelector('#fT').onchange = function () { keep(); cur.t = this.value; if (makersOf(cur.t).indexOf(cur.mk) < 0) cur.mk = ''; form(read); };
+    f.querySelector('#shotOk').onclick = function () {
+      if (busy) { toast('사진을 줄이는 중이에요. 잠시만요'); return; }
+      keep();
+      var val = {}, tt = isNew ? g('fT') : d.t, p, btn = this;
+      if (cur.mk.trim()) val.mk = cur.mk.trim().slice(0, 30); if (cur.md) val.md = cur.md.slice(0, 40); if (cur.sn) val.sn = cur.sn.slice(0, 40);
+      if (cur.yr) val.yr = Number(cur.yr); if (cur.memo) val.memo = cur.memo.slice(0, 100);
+      /* 전부 선택 사항: 아무것도 안 골라도 '이 자리에 있어요' 확인으로 받는다(재물조사에는 그것만으로도 쓸모가 있다) */
+      btn.disabled = true;
+      if (S.admin) {
+        var patch = Object.assign({ st: 'ok' }, val); if (photo) patch.ph = true;
+        p = (isNew ? DB.addDev(Object.assign({ t: tt, loc: S.room, seat: '' }, patch)) : DB.saveDev(id, patch, 'ok', photo ? '라벨 촬영으로 확인' : '직접 보고 확인').then(function () { return id; }))
+          .then(function (did) { return photo ? DB.setPhoto('dev', did, photo) : null; });
+      } else {
+        var one = mySeats(S.room), seat = isNew && one.length === 1 && seatsOf(S.room).some(function (x) { return x.k === one[0] && x.n === 1; }) ? one[0] : '';
+        var s = { loc: S.room, t: tt, v: val, who: meLabel() }; if (id) s.dev = id; if (seat) s.seat = seat;
+        p = DB.addSub(s, photo);
+      }
+      p.then(function () { md.close(); toast(S.admin ? '장부에 넣었어요 ✅' : '제출했어요. 고맙습니다 🙏'); render(); },
+        function (e) { btn.disabled = false; toast('저장하지 못했어요. ' + errWhy(e), 4500); });
+    };
+  }
+  form(false);
+  md.el.querySelector('#shotF').onchange = function (e) {
+    var file = e.target.files && e.target.files[0]; if (!file) return;
+    keepNow();   // 사진을 읽는 동안 다시 그리므로, 그 전에 고른 값을 챙겨 둔다
+    var touched = { yr: String(cur.yr) !== String(d.yr || '') };
+    var box = md.el.querySelector('.shot'); box.innerHTML = '<div class="shot-busy"><div class="spin" aria-hidden="true"></div>사진을 준비하는 중…</div>'; busy = true;
+    shrinkPhoto(file).then(function (data) {
+      if (!data) { busy = false; box.innerHTML = '<div class="note warn">사진을 쓰지 못했어요. 아래에서 직접 골라 주세요.</div>'; return; }
+      photo = data;
+      return DB.readLabel(data, isNew ? { t: cur.t || 'pc' } : d).then(null, function () { return null; }).then(function (v) {
+        busy = false; box.innerHTML = '<img class="shot-img" src="' + data + '" alt="찍은 라벨 사진">' + (v ? '' : '<p class="hint">사진을 붙였어요. 정보담당이 사진을 보고 채울 수 있어요.</p>');
+        keepNow();
+        /* 방금 손으로 고른 값은 그대로 두고, 빈칸이거나 조사 때 값 그대로인 칸만 라벨 값으로 채운다 */
+        if (v) ['mk', 'md', 'sn', 'yr'].forEach(function (k) { if (v[k] && (!String(cur[k]).trim() || (k === 'yr' && !touched.yr))) cur[k] = v[k]; });
+        form(!!v);
+      });
+    });
+  };
+}
+
+/* ────────────── 기기 카드 ────────────── */
+function openDev(id) { DB.loadDev(id).then(function () { showDev(id); }, function () { showDev(id); }); }
+function showDev(id) {
+  var d = S.devs[id]; if (!d) { toast('이 기기는 장부에서 빠졌어요'); return; }
+  var T = TYPES[d.t] || TYPES.etc, L = lifeOf(d, S.life), lim = repairLimit(d, S.life), LT = S.life[d.t] || {};
+  var reps = repsOf(id), old = oldReps(d), pv = S.apv.pv[id];
+  var loan = null; Object.keys(S.loans).forEach(function (k) { var l = S.loans[k]; if (l.dev === id && !l.to) loan = l; });
+  function row(k, v) { return v ? '<div class="kv"><span>' + k + '</span><b>' + v + '</b></div>' : ''; }
+  var canToner = d.t === 'print' || d.t === 'copier';
+  var leaving = false;   // 고치기·옮기기로 잠깐 닫는 것인지(true), 사용자가 닫은 것인지
+  var md = openModal('<h3><span aria-hidden="true">' + T.i + '</span> ' + esc(devName(d)) + '</h3><div class="row">' + pill(d) + lifeTag(d) + '</div>' +
+    '<div class="d-grid"><div>' +
+      '<h4>기본 정보</h4><div class="kvs">' + row('위치', esc(d.loc || (d.fix || '보관함')) + (d.seat ? ' · ' + esc(d.seat) : '')) + row('제조사', esc(d.mk)) + row('모델명', esc(d.md)) + row('시리얼', esc(d.sn)) +
+        row('연식', d.yr ? d.yr + '년' : '') + row('제조연월', esc(d.mfg)) + row('취득일', esc(d.acq)) + row('취득가격', d.price ? Number(d.price).toLocaleString() + '원' : '') +
+        row('쓰는 사람', loan ? esc(loan.who) + (loan.from ? ' (' + loan.from + '부터)' : '') : '') + row('배치', esc(d.fix)) +
+        (S.admin ? row('프라이버시아이', esc(pv)) : '') + row('메모', esc(d.memo)) + '</div>' +
+      '<h4>내용연수</h4><div class="life life-' + (L.s || 'na') + '"><b>' + esc(L.t) + '</b>' +
+        (L.y ? '<small>내용연수 ' + L.y + '년' + (LT.ok ? '' : ' — 현행 고시 확인 전') + (L.k === 'exact' ? ' · 취득일 ' + esc(d.acq) + ' 기준' : '') + '</small>' : '') +
+        (L.k === 'est' ? '<small>취득일을 넣으면 날짜까지 정확해져요.</small>' : '') +
+        (lim != null ? '<small>지금 수리한계 금액 약 ' + lim.toLocaleString() + '원 — 수리비가 이보다 크면 불용 검토</small>' : '') + '</div>' +
+      (d.ph ? '<h4>라벨 사진</h4><img class="shot-img" src="' + BLANK + '" data-ph="dev:' + id + '" alt="라벨 사진">' : '') +
+    '</div><div>' +
+      '<h4>수리 기록</h4>' +
+      (reps.length ? '<ul class="tl">' + reps.map(function (r) { var st = REPST[r.st] || REPST['new']; return '<li class="a-' + (st[1] === 'ok' ? 'done' : 'prog') + '"><div class="tl-h"><b>#' + r.no + ' ' + st[0] + '</b><small>' + fmtFull(r.at) + (r.name ? ' · ' + esc(r.name) : '') + '</small></div><div class="tl-t">' + esc([r.sym, r.txt].filter(Boolean).join(' — ') + (r.res ? ' → ' + r.res : '')) + '</div></li>'; }).join('') + '</ul>' : '') +
+      (old.length ? '<p class="hint">기기 번호가 없던 예전 요청(같은 실·같은 종류)</p><ul class="tl">' + old.slice(0, 5).map(function (r) { return '<li class="a-done"><div class="tl-h"><b>#' + r.no + '</b><small>' + fmtDate(r.at) + '</small></div><div class="tl-t">' + esc(r.txt || r.sym || '') + '</div></li>'; }).join('') + '</ul>' : '') +
+      (!reps.length && !old.length ? '<p class="muted">수리 기록이 없어요</p>' : '') +
+      '<h4>이력</h4>' + ((S.logs[id] || []).length ? '<ul class="tl">' + S.logs[id].slice().sort(function (a, b) { return b.at - a.at; }).map(function (g) { return '<li><div class="tl-h"><b>' + (LOG_ACT[g.a] || g.a) + '</b><small>' + fmtFull(g.at) + ' · ' + esc(g.who) + '</small></div>' + (g.t ? '<div class="tl-t">' + esc(g.t) + '</div>' : '') + '</li>'; }).join('') + '</ul>' : '<p class="muted">이력이 없어요</p>') +
+    '</div></div>' +
+    '<div class="d-act">' + (S.admin
+      ? '<button type="button" class="btn main" data-a="edit">✏️ 고치기</button><button type="button" class="btn" data-a="move">🚚 위치 옮기기</button><button type="button" class="btn" data-a="st">상태 바꾸기</button>'
+      : (d.loc ? '<button type="button" class="btn main" data-a="shoot">✅ 확인·정보 적기</button><button type="button" class="btn" data-a="rep">🔧 수리 신청</button>' + (canToner ? '<button type="button" class="btn" data-a="toner">🖨️ 토너 신청</button>' : '') : '<span class="muted">대여는 💼 노트북에서 신청해요</span>')) + '</div>',
+    { wide: true, onClose: function () { if (!leaving && S.back) { var f = S.back; S.back = null; f(); } } });
+  loadPhotos(md.el);
+  var A = function (a, fn) { var b = md.el.querySelector('[data-a=' + a + ']'); if (b) b.onclick = function () { leaving = true; fn(); }; };
+  A('shoot', function () { S.back = null; md.close(); S.room = d.loc; openShoot(id); });
+  A('rep', function () { S.back = null; md.close(); openRepair(id); });
+  A('toner', function () { S.back = null; md.close(); openToner(id); });
+  A('edit', function () { md.close(); editDev(id); });
+  A('move', function () { md.close(); moveDev(id); });
+  A('st', function () { md.close(); setStat(id); });
+}
+function editDev(id) {
+  var d = S.devs[id];
+  var F = [['mk', '제조사', 'text'], ['md', '모델명', 'text'], ['sn', '시리얼(S/N)', 'text'], ['yr', '연식(년)', 'number'], ['mfg', '제조연월', 'month'], ['acq', '취득일 — 내용연수 기준', 'date'], ['price', '취득가격(원)', 'number'], ['seat', '자리', 'text'], ['memo', '메모', 'text']];
+  var md = openModal('<h3>✏️ ' + esc(devName(d)) + '</h3><div class="f2">' + F.map(function (f) {
+    return '<div class="fld"><label for="e_' + f[0] + '">' + f[1] + '</label><input id="e_' + f[0] + '" type="' + f[2] + '"' + (f[2] === 'number' ? ' inputmode="numeric"' : '') + ' value="' + esc(d[f[0]] == null ? '' : d[f[0]]) + '"></div>';
+  }).join('') + '</div><label class="ck"><input type="checkbox" id="e_rent"' + (d.rent ? ' checked' : '') + '> 임대 물품이에요 (내용연수 계산에서 빼요)</label>' +
+    '<div class="row end"><button type="button" class="btn main" id="eOk">저장</button></div>');
+  md.el.querySelector('#eOk').onclick = function () {
+    var p = {}, ch = [];
+    F.forEach(function (f) { var v = md.el.querySelector('#e_' + f[0]).value.trim(); if (f[2] === 'number' && v) v = Number(v); if (String(d[f[0]] == null ? '' : d[f[0]]) !== String(v)) { p[f[0]] = v; ch.push(f[1].split(' — ')[0].split('(')[0]); } });
+    var r = md.el.querySelector('#e_rent').checked; if (!!d.rent !== r) { p.rent = r || ''; ch.push('임대'); }
+    if (p.yr && (p.yr < 1990 || p.yr > new Date().getFullYear() + 1)) { toast('연식을 다시 확인해 주세요'); return; }
+    if (p.acq && parseYmd(p.acq) > new Date()) { toast('취득일이 오늘보다 뒤예요'); return; }
+    if (!ch.length) { md.close(); openDev(id); return; }
+    DB.saveDev(id, p, 'edit', ch.join(', ')).then(function () { md.close(); toast('저장했어요'); render(); openDev(id); });
+  };
+}
+function moveDev(id) {
+  var d = S.devs[id];
+  var md = openModal('<h3>🚚 어디로 옮기나요?</h3><p class="hint">지금: ' + esc(d.loc || '보관함') + '</p>' + ['학급', '특별실', '일반실'].map(function (g) {
+    return '<h4 class="h4">' + g + '</h4><div class="chips sm">' + S.places.filter(function (p) { return p.g === g; }).map(function (p) { return '<button type="button" class="chip' + (p.n === d.loc ? ' on' : '') + '" data-to="' + esc(p.n) + '">' + esc(p.n) + '</button>'; }).join('') + '</div>';
+  }).join(''));
+  md.el.querySelectorAll('[data-to]').forEach(function (b) {
+    b.onclick = function () {
+      var to = b.dataset.to; if (to === d.loc) { md.close(); return; }
+      DB.saveDev(id, { loc: to, seat: '' }, 'move', (d.loc || '보관함') + ' → ' + to).then(function () { md.close(); toast(to + '(으)로 옮겼어요'); render(); openDev(id); });
+    };
+  });
+}
+function setStat(id) {
+  var d = S.devs[id];
+  var md = openModal('<h3>상태 바꾸기</h3><div class="chips">' + Object.keys(DSTAT).map(function (k) { return '<button type="button" class="chip' + (k === d.st ? ' on' : '') + '" data-st="' + k + '">' + DSTAT[k].l + '</button>'; }).join('') + '</div>' +
+    '<p class="hint">불용 완료로 바꾸면 현황 숫자에서 빠지고, 기록은 남아요.</p>');
+  md.el.querySelectorAll('[data-st]').forEach(function (b) {
+    b.onclick = function () {
+      var k = b.dataset.st; md.close(); if (k === d.st) return;
+      var run = function () { DB.saveDev(id, { st: k }, 'st', DSTAT[d.st].l + ' → ' + DSTAT[k].l).then(function () { toast('바꿨어요'); render(); openDev(id); }); };
+      if (k === 'gone') ask('불용 완료로 바꿀까요?', esc(devName(d)) + ' — 현황에서 빠져요. 나중에 다시 되돌릴 수 있어요.', { ok: '불용 완료' }).then(function (v) { if (v) run(); }); else run();
+    };
+  });
+}
+
+/* ────────────── 💼 노트북 ────────────── */
+function nbFree() {
+  var used = {}; Object.keys(S.loans).forEach(function (k) { var x = S.loans[k]; if (x.dev && !x.to) used[x.dev] = 1; });
+  return all().filter(function (d) { return d.t === 'nb' && alive(d) && !used[d.id] && !d.fix && d.st !== 'cand'; }).sort(function (a, b) { return (a.no || 0) - (b.no || 0); });
+}
+function nbModel(d) { return [d.mk, d.md].filter(Boolean).join(' ') || '노트북'; }
+function drawNb(m) { if (S.admin) drawNbAdmin(m); else drawNbMine(m); }
+/** 선생님: 지금 빌릴 수 있는 노트북만(모델별 남은 대수) → 골라서 신청. 번호는 관리자가 정해 준다 */
+function drawNbMine(m) {
+  var free = nbFree(), by = {}, order = [];
+  free.forEach(function (d) { var k = nbModel(d); if (!by[k]) { by[k] = 0; order.push(k); } by[k]++; });
+  var myReq = reqList(function (r) { return isMine(r) && r.k === 'loan'; });
+  var myLoan = Object.keys(S.loans).map(function (k) { return S.loans[k]; }).filter(function (l) { return isMine(l) && !l.to; });
+  var waiting = {}; myReq.forEach(function (r) { if (r.st === 'new') waiting[r.nbm || ''] = 1; });
+  m.innerHTML = '<section class="card"><h2 class="h2">빌릴 수 있는 노트북 <small>' + free.length + '대</small></h2><p class="hint">신청하면 정보담당이 준비해 드려요. 받는 곳·반납하는 곳은 5학년 1반 캐비넷이에요.</p>' +
+    (order.length ? '<div class="dvs">' + order.map(function (k) {
+      return '<div class="dv shoot"><span class="dv-i" aria-hidden="true">💼</span><span class="dv-m"><b>' + esc(k) + '</b><small>' + by[k] + '대 남음</small></span><span class="dv-r">' +
+        (waiting[k] ? '<span class="dp dp-sub">신청함</span>' : '<button type="button" class="btn sm main" data-loan="' + esc(k) + '">신청</button>') + '</span></div>';
+    }).join('') + '</div>' : '<div class="empty"><b>📭</b>지금은 남은 노트북이 없어요.<br>반납되면 여기에 보여요</div>') + '</section>' +
+    (myLoan.length ? '<section class="card"><h2 class="h2">내가 빌린 노트북</h2><div class="dvs">' + myLoan.map(function (l) { var d = S.devs[l.dev]; return '<div class="dv shoot"><span class="dv-i" aria-hidden="true">💼</span><span class="dv-m"><b>' + esc(d ? nbModel(d) : '노트북') + '</b><small>' + esc(l.from ? l.from + '부터' : '') + '</small></span><span class="dv-r"><span class="dp dp-sub">대여 중</span></span></div>'; }).join('') + '</div><p class="hint">다 쓰면 5학년 1반 캐비넷에 돌려놓고 정보담당에게 알려 주세요.</p></section>' : '') +
+    (myReq.length ? '<section class="card"><h2 class="h2">내 대여 신청</h2><div class="dvs">' + myReq.map(function (r) { return reqRow(r, false); }).join('') + '</div></section>' : '');
+  m.querySelectorAll('[data-loan]').forEach(function (b) { b.onclick = function () { openLoanReq(b.dataset.loan); }; });
+  bindCancel(m);
+}
+function drawNbAdmin(m) {
+  var nbs = all().filter(function (d) { return d.t === 'nb' && alive(d); }).sort(function (a, b) { return (a.no || 0) - (b.no || 0); });
+  var open = Object.keys(S.loans).map(function (k) { return S.loans[k]; }).filter(function (l) { return !l.to; });
+  var byDev = {}; open.forEach(function (l) { if (l.dev) byDev[l.dev] = l; });
+  var loose = open.filter(function (l) { return !l.dev; });
+  var out = nbs.filter(function (d) { return byDev[d.id]; }).length, fix = nbs.filter(function (d) { return d.fix && !byDev[d.id]; }).length;
+  m.innerHTML = '<div class="sum four"><div class="sum-b"><span>보유</span><b>' + nbs.length + '</b></div><div class="sum-b"><span>대여 중</span><b>' + (out + loose.length) + '</b></div><div class="sum-b"><span>고정 배치</span><b>' + fix + '</b></div><div class="sum-b"><span>빌려줄 수 있음</span><b>' + nbFree().length + '</b></div></div>' +
+    (loose.length ? '<section class="card"><h2 class="h2">어느 노트북인지 연결이 필요한 대여 <small>' + loose.length + '건</small></h2><div class="dvs">' +
+      loose.map(function (l) { return '<div class="dv shoot"><span class="dv-i" aria-hidden="true">🙋</span><span class="dv-m"><b>' + esc(l.who) + '</b><small>' + esc([l.mk, l.from ? l.from + ' 대여' : '', l.memo].filter(Boolean).join(' · ')) + '</small></span><span class="dv-r"><button type="button" class="btn sm main" data-link="' + l.id + '">노트북 고르기</button></span></div>'; }).join('') + '</div></section>' : '') +
+    '<section class="card"><h2 class="h2">노트북 ' + nbs.length + '대</h2><div class="dvs">' + nbs.map(function (d) {
+      var l = byDev[d.id], st = l ? '<span class="dp dp-sub">대여 중 · ' + esc(l.who) + '</span>' : d.fix ? '<span class="dp dp-keep">' + esc(d.fix) + '</span>' : d.st === 'cand' ? '' : '<span class="dp dp-ok">보관 중</span>';
+      return '<div class="dv shoot"><button type="button" class="dv-open" data-dev="' + d.id + '"><span class="dv-i" aria-hidden="true">💼</span><span class="dv-m"><b>' + (d.no ? d.no + '번 · ' : '') + esc(nbModel(d)) + '</b><small>' + esc([d.loc, d.yr ? d.yr + '년식' : '', l && l.from ? l.from + '부터' : '', l && l.memo ? l.memo : ''].filter(Boolean).join(' · ')) + '</small></span></button>' +
+        '<span class="dv-r">' + lifeTag(d) + (d.st === 'cand' ? pill(d) : '') + st + (l ? '<button type="button" class="btn sm" data-back="' + l.id + '">반납</button>' : !d.fix && d.st !== 'cand' ? '<button type="button" class="btn sm main" data-lend="' + d.id + '">대여</button>' : '') + '</span></div>';
+    }).join('') + '</div></section>';
+  m.querySelectorAll('[data-link]').forEach(function (b) { b.onclick = function () { pickNb(b.dataset.link); }; });
+  m.querySelectorAll('[data-back]').forEach(function (b) {
+    b.onclick = function () { var l = S.loans[b.dataset.back], d = S.devs[l.dev]; ask('반납 받을까요?', esc(l.who) + ' → ' + esc((d.no ? d.no + '번 ' : '') + nbModel(d)), { ok: '반납 처리' }).then(function (v) { if (!v) return; DB.saveLoan(l.id, { to: ymd(new Date()) }); DB.log(l.dev, 'back', l.who); toast('반납 처리했어요'); render(); }); };
+  });
+  m.querySelectorAll('[data-lend]').forEach(function (b) {
+    b.onclick = function () { var d = S.devs[b.dataset.lend]; ask((d.no ? d.no + '번 ' : '') + '노트북 대여', '누구에게 빌려주나요? (학급이나 직위로 적어요)', { input: '예: 4학년 1반', need: true, max: 20, ok: '대여' }).then(function (v) { if (!v) return; DB.saveLoan(DB.newId('loan'), { who: v, mk: d.mk, from: ymd(new Date()), dev: d.id }); DB.log(d.id, 'loan', v); toast('대여로 적었어요'); render(); }); };
+  });
+}
+function pickNb(loanId) {
+  var l = S.loans[loanId], free = nbFree(), same = free.filter(function (d) { return !l.mk || d.mk === l.mk; }); if (same.length) free = same;
+  var md = openModal('<h3>' + esc(l.who) + ' — 어느 노트북인가요?</h3>' + (free.length ? '<div class="chips">' + free.map(function (d) { return '<button type="button" class="chip" data-nb="' + d.id + '">' + (d.no ? d.no + '번 ' : '') + esc(nbModel(d)) + '</button>'; }).join('') + '</div>' : '<div class="empty">남은 노트북이 없어요</div>'));
+  md.el.querySelectorAll('[data-nb]').forEach(function (b) { b.onclick = function () { DB.saveLoan(loanId, { dev: b.dataset.nb }); DB.log(b.dataset.nb, 'loan', l.who + (l.from ? ' (' + l.from + '부터)' : '')); md.close(); toast('이었어요'); render(); }; });
+}
+/** 💼 노트북 대여 신청 — 모델을 골라 신청하면 관리자가 한 대를 정해 준다 */
+function openLoanReq(model) {
+  var md = openModal('<h3>💼 ' + esc(model) + ' 대여 신청</h3><p class="hint">' + esc(meLabel()) + '</p>' +
+    '<div class="f2"><div class="fld"><label for="lFrom">언제부터</label><input id="lFrom" type="date" value="' + ymd(new Date()) + '"></div>' +
+    '<div class="fld"><label for="lTo">반납 예정 <small class="muted">(선택)</small></label><input id="lTo" type="date"></div></div>' +
+    '<div class="fld"><label for="lTxt">어디에 쓰나요? <small class="muted">(선택)</small></label><input id="lTxt" maxlength="100" placeholder="예: 수업 준비, 출장, 재택 연수"></div>' +
+    '<div class="row end"><button type="button" class="btn main big" id="lOk">신청 보내기</button></div>');
+  md.el.querySelector('#lOk').onclick = function () {
+    var f = md.el.querySelector('#lFrom').value, t = md.el.querySelector('#lTo').value, txt = md.el.querySelector('#lTxt').value.trim(), btn = this;
+    if (!f) { toast('언제부터 쓸지 골라 주세요'); return; }
+    if (t && t < f) { toast('반납 예정일이 시작일보다 빨라요'); return; }
+    var r = { k: 'loan', nbm: model, t: model + ' · ' + f + '부터' + (t ? ' ~ ' + t : ''), from: f }; if (t) r.to = t; if (txt) r.txt = txt;
+    btn.disabled = true;
+    DB.addReq(r).then(function () { md.close(); toast('대여 신청을 보냈어요'); render(); }, function (e) { delete S.reqs[r.id]; btn.disabled = false; toast('보내지 못했어요. ' + errWhy(e), 4500); });
+  };
+}
+
+/* ════════════ 선생님 화면: 처음 설정 → 🏠 내 교실 → 수리·토너·노트북 신청 ════════════ */
+/* 자리(직책): 한 실에 여러 사람이 있을 때 기기의 seat 로 나눈다. '학생 01'~'학생 34'처럼 번호만 다른 자리는 한 묶음('학생')으로 본다 */
+function seatKey(x) { return String(x || '').replace(/\s*\d+$/, ''); }
+function seatsOf(room) {
+  var m = {}, order = [], p = S.places.filter(function (x) { return x.n === room; })[0];
+  ((p && p.seats) || []).forEach(function (k) { if (!m[k]) { m[k] = {}; order.push(k); } });
+  all().forEach(function (d) { if (alive(d) && d.loc === room && d.seat) { var k = seatKey(d.seat); if (!m[k]) { m[k] = {}; order.push(k); } m[k][d.seat] = 1; } });
+  return order.map(function (k) { return { k: k, n: Math.max(1, Object.keys(m[k]).length) }; });
+}
+function mySeats(room) { return ((S.me && S.me.seats) || {})[room] || []; }
+function roomLabel(room) { var p = mySeats(room); return room + (p.length ? ' · ' + p.join(', ') : ''); }
+/** 처음 한 번: 이름 · 내 학급(하나) · 담당 실(여러 개). 🏠 내 교실의 [바꾸기]로 다시 연다 */
+function drawSetup(m) {
+  var D = S.draft || (S.draft = S.me ? { name: S.me.name, cls: S.me.cls || '', rooms: (S.me.rooms || []).filter(function (r) { return r !== S.me.cls; }), seats: JSON.parse(JSON.stringify(S.me.seats || {})) } : { name: '', cls: null, rooms: [], seats: {} });
+  var cls = S.places.filter(function (p) { return p.g === '학급'; }), etc = S.places.filter(function (p) { return p.g !== '학급'; });
+  m.innerHTML = '<section class="card setup"><h2 class="h2">' + (S.me ? '내 정보 바꾸기' : '처음 한 번만 알려 주세요') + '</h2>' +
+    '<div class="fld"><label for="meName"><em class="stp">1</em> 성함</label><input id="meName" maxlength="20" placeholder="예: 홍길동" autocomplete="name" value="' + esc(D.name) + '"></div>' +
+    '<div class="fld"><span class="lbl"><em class="stp">2</em> 우리 반 <small>하나만</small></span><div class="chips" role="group" aria-label="우리 반">' +
+      cls.map(function (p) { return '<button type="button" class="chip" data-cls="' + esc(p.n) + '" aria-pressed="' + (D.cls === p.n) + '">' + esc(p.n) + '</button>'; }).join('') +
+      '<button type="button" class="chip add" data-cls="" aria-pressed="' + (D.cls === '') + '">담임이 아니에요</button></div></div>' +
+    '<div class="fld"><span class="lbl"><em class="stp">3</em> 맡은 실 <small>여러 개 고를 수 있어요 · 없으면 건너뛰기</small></span>' +
+      ['특별실', '일반실'].map(function (g) { return '<h4 class="h4">' + g + '</h4><div class="chips sm" role="group" aria-label="' + g + '">' + etc.filter(function (p) { return p.g === g; }).map(function (p) { return '<button type="button" class="chip" data-rm="' + esc(p.n) + '" aria-pressed="' + (D.rooms.indexOf(p.n) >= 0) + '">' + esc(p.n) + '</button>'; }).join('') + '</div>'; }).join('') +
+      D.rooms.slice().sort(natCmp).map(function (rm) {   // 사람이 여럿인 실은 내 자리(직책)도 고른다
+        var ss = seatsOf(rm); if (ss.length < 2) return '';
+        var pk = D.seats[rm] || [];
+        return '<div class="seatbox"><span class="lbl">' + esc(rm) + ' <small>내 자리(직책) — 여러 개 가능</small></span><div class="chips sm" role="group" aria-label="' + esc(rm) + ' 자리">' +
+          ss.map(function (x) { return '<button type="button" class="chip" data-seat="' + esc(x.k) + '" data-in="' + esc(rm) + '" aria-pressed="' + (pk.indexOf(x.k) >= 0) + '">' + esc(x.k) + (x.n > 1 ? ' ' + x.n + '자리' : '') + '</button>'; }).join('') +
+          '<button type="button" class="chip add" data-seat="" data-in="' + esc(rm) + '" aria-pressed="' + (!pk.length) + '">실 전체</button></div></div>';
+      }).join('') + '</div>' +
+    '<div class="row end">' + (S.me ? '<button type="button" class="btn ghost" id="meNo">취소</button>' : '') + '<button type="button" class="btn main big" id="meOk">' + (S.me ? '저장' : '시작하기') + '</button></div></section>';
+  var nm = $('meName'); nm.oninput = function () { D.name = nm.value; };
+  m.querySelectorAll('[data-cls]').forEach(function (b) { b.onclick = function () { D.cls = b.dataset.cls; render(); }; });
+  m.querySelectorAll('[data-rm]').forEach(function (b) { b.onclick = function () { var i = D.rooms.indexOf(b.dataset.rm); if (i >= 0) { D.rooms.splice(i, 1); delete D.seats[b.dataset.rm]; } else D.rooms.push(b.dataset.rm);
+    var y = window.scrollY; render(); window.scrollTo(0, y);
+    /* 방금 고른 실에 자리 고르기가 생겼으면 화면 안으로 데려온다(실 목록 아래에 생겨서 못 볼 수 있다) */
+    var box = document.querySelector('.seatbox [data-in="' + b.dataset.rm.replace(/"/g, '') + '"]');
+    if (i < 0 && box) box.parentNode.parentNode.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }; });
+  m.querySelectorAll('[data-seat]').forEach(function (b) {
+    b.onclick = function () {
+      var rm = b.dataset.in, k = b.dataset.seat, pk = D.seats[rm] || (D.seats[rm] = []), i = pk.indexOf(k), y = window.scrollY;
+      if (!k) D.seats[rm] = []; else if (i >= 0) pk.splice(i, 1); else pk.push(k);
+      render(); window.scrollTo(0, y);
+    };
+  });
+  if ($('meNo')) $('meNo').onclick = function () { S.draft = null; S.editMe = false; render(); };
+  $('meOk').onclick = function () {
+    var name = D.name.trim(), rooms = (D.cls ? [D.cls] : []).concat(D.rooms.slice().sort(natCmp));
+    if (!name) { toast('성함을 적어 주세요'); nm.focus(); return; }
+    if (!rooms.length) { toast('우리 반이나 맡은 실을 하나는 골라 주세요'); return; }
+    var seats = {}; rooms.forEach(function (r) { if (D.seats[r] && D.seats[r].length) seats[r] = D.seats[r].slice(); });
+    S.me = { name: name.slice(0, 20), cls: D.cls || '', rooms: rooms, seats: seats }; store('lg_me', S.me); store('rp_name', S.me.name); S.draft = null; S.editMe = false; S.tab = 'mine'; render(); window.scrollTo(0, 0);
+  };
+}
+
+/** 🏠 내 교실: 맡은 실마다 기기 목록 — 확인(대장 작성) · 수리 신청 · 토너 신청 */
+function mineRow(d) {
+  var T = TYPES[d.t], sb = subOf(d.id), rep = repOpenFor(d.id).length;
+  return '<div class="dv shoot"><button type="button" class="dv-open" data-dev="' + d.id + '"><span class="dv-i" aria-hidden="true">' + T.i + '</span><span class="dv-m"><b>' + esc(devName(d)) + '</b><small>' + esc([d.seat, d.yr ? d.yr + '년식' : ''].filter(Boolean).join(' · ') || '정보 없음') + '</small></span></button>' +
+    '<span class="dv-r">' + (sb ? '<span class="dp dp-sub">확인 대기</span>' : d.st === 'unk' ? '<button type="button" class="btn sm main" data-shoot="' + d.id + '">✅ 확인</button>' : '<span class="dp dp-ok">확인됨</span>') +
+    (rep ? '<span class="dp dp-rep">수리 신청함</span>' : '<button type="button" class="btn sm" data-rep="' + d.id + '">🔧 수리</button>') +
+    ((d.t === 'print' || d.t === 'copier') ? '<button type="button" class="btn sm" data-toner="' + d.id + '">토너</button>' : '') + '</span></div>';
+}
+function drawMine(m) {
+  var h = '<section class="card me"><div class="bar-row"><div><b>' + esc(S.me.name) + '</b> 선생님<div class="chips sm me-rooms">' + S.me.rooms.map(function (r) { return '<span class="tag">' + esc(roomLabel(r)) + '</span>'; }).join('') + '</div></div><button type="button" class="btn sm ghost" id="meEdit">바꾸기</button></div></section>';
+  S.me.rooms.forEach(function (rm) {
+    /* 자리를 골랐으면: 내 자리 기기 + 자리 없이 함께 쓰는 기기(TV·공용 프린터)만. 다른 사람 자리는 접어 둔다 */
+    var allD = roomDevs(rm), pk = mySeats(rm);
+    var mine = pk.length ? allD.filter(function (d) { return d.seat && pk.indexOf(seatKey(d.seat)) >= 0; }) : allD;
+    var shared = pk.length ? allD.filter(function (d) { return !d.seat; }) : [], ds = mine.concat(shared), other = allD.length - ds.length;
+    var c = ds.filter(function (d) { return d.st !== 'unk'; }).length, pc = ds.length ? Math.round(c / ds.length * 100) : 0;
+    h += '<section class="card"><h2 class="h2">' + esc(roomLabel(rm)) + ' <small>' + ds.length + '대 · 확인 ' + c + ' / ' + ds.length + '</small></h2><div class="bar"><u style="width:' + pc + '%"></u></div>' +
+      (mine.length ? '<div class="dvs mine">' + mine.map(mineRow).join('') + '</div>' : pk.length ? '<p class="muted">이 자리로 등록된 기기가 없어요</p>' : '<div class="empty"><b>📦</b>등록된 기기가 없어요</div>') +
+      (shared.length ? '<h4 class="h4">함께 쓰는 기기</h4><div class="dvs mine">' + shared.map(mineRow).join('') + '</div>' : '') +
+      '<div class="row end">' + (other ? '<button type="button" class="btn ghost sm" data-other="' + esc(rm) + '">다른 자리 기기 ' + other + '대 보기</button>' : '') + '<button type="button" class="btn ghost sm" data-new="' + esc(rm) + '">＋ 목록에 없는 기기</button></div></section>';
+  });
+  m.innerHTML = h;
+  $('meEdit').onclick = function () { S.editMe = true; S.draft = null; render(); };
+  m.querySelectorAll('[data-shoot]').forEach(function (b) { b.onclick = function () { S.room = S.devs[b.dataset.shoot].loc; openShoot(b.dataset.shoot); }; });
+  m.querySelectorAll('[data-new]').forEach(function (b) { b.onclick = function () { S.room = b.dataset.new; openShoot(null); }; });
+  m.querySelectorAll('[data-other]').forEach(function (b) { b.onclick = function () { openRoom(b.dataset.other); }; });
+  m.querySelectorAll('[data-rep]').forEach(function (b) { b.onclick = function () { openRepair(b.dataset.rep); }; });
+  m.querySelectorAll('[data-toner]').forEach(function (b) { b.onclick = function () { openToner(b.dataset.toner); }; });
+}
+
+/** 🔧 수리 신청 — 수리요청 앱(reqs)에 기기 번호를 달아 접수한다(담당자 텔레그램 알림 포함) */
+function openRepair(id) {
+  var d = S.devs[id], k = (TYPES[d.t] || TYPES.etc).rep, src = (S.cfg && S.cfg.devs) || null, syms = [], pick = [];
+  if (src) src.forEach(function (x) { if (x.k === k) syms = x.s; });
+  if (!syms.length) syms = String((DEF_DEVS[k] || DEF_DEVS.etc).s).split('|');
+  var md = openModal('<h3>🔧 수리 신청</h3><p class="hint">' + esc(d.loc) + (d.seat ? ' · ' + esc(d.seat) : '') + ' · ' + esc(devName(d)) + '</p>' +
+    (repOpenFor(id).length ? '<div class="note warn">이 기기에 이미 접수된 수리 신청이 있어요. 다른 문제라면 그대로 보내 주세요.</div>' : '') +
+    '<div class="fld"><span class="lbl">어떤 문제인가요? <small>여러 개 고를 수 있어요</small></span><div class="chips sm" id="rSym">' + syms.map(function (s) { return '<button type="button" class="chip" data-s="' + esc(s) + '" aria-pressed="false">' + esc(s) + '</button>'; }).join('') + '</div></div>' +
+    '<div class="fld"><label for="rTxt">자세히 <small class="muted">(선택)</small></label><textarea id="rTxt" rows="3" maxlength="500" placeholder="언제부터, 어떤 화면이 뜨는지 적어 주시면 빨리 고칠 수 있어요"></textarea></div>' +
+    '<label class="ck"><input type="checkbox" id="rUrg"> 급해요 (수업을 못 하고 있어요)</label>' +
+    '<div class="row end"><button type="button" class="btn acc big" id="rOk">신청 보내기</button></div>');
+  md.el.querySelectorAll('[data-s]').forEach(function (b) { b.onclick = function () { var i = pick.indexOf(b.dataset.s); if (i >= 0) pick.splice(i, 1); else pick.push(b.dataset.s); b.setAttribute('aria-pressed', i < 0); }; });
+  md.el.querySelector('#rOk').onclick = function () {
+    var txt = md.el.querySelector('#rTxt').value.trim(), btn = this;
+    if (!pick.length && !txt) { toast('문제를 하나 고르거나 적어 주세요'); return; }
+    btn.disabled = true; btn.textContent = '보내는 중…';
+    DB.addRep({ did: id, loc: d.loc, dev: k, locD: [d.seat, devName(d)].filter(Boolean).join(' · '), sym: pick.length ? pick.join(' · ') : '기타 (자세히 참고)', txt: txt, urg: md.el.querySelector('#rUrg').checked })
+      .then(function (r) { md.close(); toast('수리 신청을 보냈어요 🔧' + (r && r.no ? '\n접수번호 #' + r.no : ''), 4000); render(); },
+        function (e) { btn.disabled = false; btn.textContent = '신청 보내기'; toast('보내지 못했어요. ' + errWhy(e), 4500); });
+  };
+}
+/** 🖨️ 토너 신청 — 모델명을 알아야 맞는 토너를 살 수 있어서, 모르면 같이 적게 한다 */
+function openToner(id) {
+  var d = S.devs[id], qty = 1, model = [d.mk, d.md].filter(Boolean).join(' ');
+  var md = openModal('<h3>🖨️ 토너 신청</h3><p class="hint">' + esc(d.loc) + ' · ' + esc(devName(d)) + '</p>' +
+    (d.md ? '' : '<div class="fld"><label for="tMd">프린터 모델명 <small class="muted">프린터 위·앞에 적혀 있어요</small></label><input id="tMd" maxlength="40" placeholder="예: HL-L2365DW"></div>') +
+    '<div class="fld"><span class="lbl">몇 개 필요한가요?</span><div class="seg" id="tQty">' + [1, 2, 3].map(function (n) { return '<button type="button" data-q="' + n + '" class="' + (n === 1 ? 'on' : '') + '">' + n + '개</button>'; }).join('') + '</div></div>' +
+    '<div class="fld"><label for="tTxt">색·메모 <small class="muted">(선택)</small></label><input id="tTxt" maxlength="100" placeholder="예: 검정 / 컬러 잉크 4색"></div>' +
+    '<div class="row end"><button type="button" class="btn main big" id="tOk">신청 보내기</button></div>');
+  md.el.querySelectorAll('[data-q]').forEach(function (b) { b.onclick = function () { qty = Number(b.dataset.q); md.el.querySelectorAll('[data-q]').forEach(function (x) { x.classList.toggle('on', x === b); }); }; });
+  md.el.querySelector('#tOk').onclick = function () {
+    var mi = md.el.querySelector('#tMd'), mdl = mi ? mi.value.trim() : '';
+    if (mi && !mdl) { toast('모델명을 적어 주세요. 맞는 토너를 사려면 필요해요'); mi.focus(); return; }
+    var r = { k: 'toner', dev: id, loc: d.loc, t: ((model || mdl) + ' 토너 ' + qty + '개').slice(0, 120), qty: qty }, memo = md.el.querySelector('#tTxt').value.trim(), btn = this;
+    if (memo) r.txt = memo; if (mdl) r.md = mdl;
+    btn.disabled = true;
+    DB.addReq(r).then(function () { DB.log(id, 'toner', qty + '개 신청'); md.close(); toast('토너 신청을 보냈어요'); render(); },
+      function (e) { delete S.reqs[r.id]; btn.disabled = false; toast('보내지 못했어요. ' + errWhy(e), 4500); });
+  };
+}
+/* ────────────── 신청 목록(선생님·관리자 함께 씀) ────────────── */
+var RST = { 'new': ['접수', 'sub'], done: ['완료', 'ok'], no: ['반려', 'unk'], cancel: ['취소', 'unk'] };
+var RKIND = { toner: ['🖨️', '토너 신청'], loan: ['💼', '노트북 대여 신청'] };
+function reqList(f) { return Object.keys(S.reqs).map(function (k) { return S.reqs[k]; }).filter(f || function () { return true; }).sort(function (a, b) { return b.at - a.at; }); }
+function reqRow(r, adminView) {
+  var K = RKIND[r.k] || ['📄', '신청'], st = RST[r.st] || RST['new'];
+  return '<div class="dv shoot rq-' + r.st + '"><span class="dv-i" aria-hidden="true">' + K[0] + '</span><span class="dv-m multi"><b>' + K[1] + '</b>' +
+    '<small>' + esc([r.loc, r.t].filter(Boolean).join(' · ')) + '</small>' + (r.txt ? '<small>' + esc(r.txt) + '</small>' : '') +
+    '<small class="muted">' + (adminView ? esc(r.who) + ' · ' : '') + fmtFull(r.at) + (r.res ? ' · ' + esc(r.res) : '') + '</small></span>' +
+    '<span class="dv-r"><span class="dp dp-' + st[1] + '">' + st[0] + '</span>' + (adminView
+      ? (r.st === 'new' ? '<button type="button" class="btn sm main" data-rok="' + r.id + '">' + (r.k === 'toner' ? '배부 완료' : '노트북 고르기') + '</button><button type="button" class="btn sm ghost" data-rno="' + r.id + '">반려</button>' : '')
+      : (r.st === 'new' ? '<button type="button" class="btn sm ghost" data-rcancel="' + r.id + '">취소</button>' : '')) + '</span></div>';
+}
+function repRow(r, adminView) {
+  var st = REPST[r.st] || REPST['new'], d = r.did ? S.devs[r.did] : null;
+  return '<div class="dv shoot' + (REP_OPEN.indexOf(r.st) < 0 ? ' rq-done' : '') + '"><span class="dv-i" aria-hidden="true">🔧</span><span class="dv-m multi"><b>수리 신청 #' + r.no + (r.urg ? ' <span class="urg">급함</span>' : '') + '</b>' +
+    '<small>' + esc([r.loc, d ? devName(d) : '', r.sym].filter(Boolean).join(' · ')) + '</small>' + (r.txt ? '<small>' + esc(r.txt) + '</small>' : '') +
+    '<small class="muted">' + (adminView && r.name ? esc(r.name) + ' · ' : '') + fmtFull(r.at) + (r.res ? ' · ' + esc(r.res) : '') + '</small></span>' +
+    '<span class="dv-r"><span class="dp dp-' + st[1] + '">' + st[0] + '</span>' + (adminView && REP_OPEN.indexOf(r.st) >= 0
+      ? (DB.canFix ? '<button type="button" class="btn sm main" data-fix="' + r.id + '">처리 완료</button>' : '<a class="btn sm main" href="' + esc(pageURL('staff.html', { id: r.id })) + '">처리판에서 열기</a>') : '') + '</span></div>';
+}
+function bindCancel(m) {
+  m.querySelectorAll('[data-rcancel]').forEach(function (b) {
+    b.onclick = function () { ask('신청을 취소할까요?', '', { ok: '신청 취소', danger: true }).then(function (v) { if (!v) return; DB.saveReq(b.dataset.rcancel, { st: 'cancel' }).then(null, function (e) { toast('취소하지 못했어요. ' + errWhy(e)); }); render(); }); };
+  });
+}
+/** 📋 내 신청: 내가 보낸 수리·토너·대여 신청과 확인 대기 중인 기기 정보 */
+function drawReqs(m) {
+  var rows = reqList(isMine).map(function (r) { return { at: r.at, h: reqRow(r, false) }; })
+    .concat(S.reps.filter(isMine).map(function (r) { return { at: r.at, h: repRow(r, false) }; })).sort(function (a, b) { return b.at - a.at; });
+  var subs = Object.keys(S.subs).map(function (k) { return S.subs[k]; }).filter(isMine);
+  m.innerHTML = '<section class="card"><h2 class="h2">내가 보낸 신청 <small>' + rows.length + '건</small></h2>' +
+    (rows.length ? '<div class="dvs">' + rows.map(function (x) { return x.h; }).join('') + '</div>' : '<div class="empty"><b>📭</b>보낸 신청이 없어요.<br>🏠 내 교실에서 기기 옆 [수리]·[토너]를 눌러 보세요</div>') +
+    (S.reps.some(isMine) && !DB.canFix ? '<p class="hint">수리 신청의 자세한 진행과 “해결됐어요” 확인은 <a href="' + esc(pageURL('index.html')) + '">수리 요청 화면</a>의 📋 내 요청에서 할 수 있어요.</p>' : '') + '</section>' +
+    (subs.length ? '<section class="card"><h2 class="h2">확인 대기 중인 기기 정보 <small>' + subs.length + '건</small></h2><p class="hint">정보담당이 확인하면 장부에 들어가요.</p><div class="dvs">' + subs.map(function (s) { var d = s.dev ? S.devs[s.dev] : null; return '<div class="dv shoot"><span class="dv-i" aria-hidden="true">' + (TYPES[s.t] || TYPES.etc).i + '</span><span class="dv-m"><b>' + esc(s.loc) + ' · ' + esc(d ? devName(d) : (TYPES[s.t] || TYPES.etc).l + ' (새 기기)') + '</b><small>' + fmtFull(s.at) + '</small></span><span class="dv-r"><span class="dp dp-sub">확인 대기</span></span></div>'; }).join('') + '</div></section>' : '');
+  bindCancel(m);
+}
+
+/* ────────────── ⚙️ 관리 ────────────── */
+function drawAdmin(m) {
+  var subs = Object.keys(S.subs).map(function (k) { return S.subs[k]; }).sort(function (a, b) { return a.at - b.at; });
+  var rq = reqList(function (r) { return r.st === 'new'; }), rqDone = reqList(function (r) { return r.st === 'done' || r.st === 'no'; }).slice(0, 5);
+  var fixes = S.reps.filter(function (r) { return REP_OPEN.indexOf(r.st) >= 0 && (r.did || DB.canFix) && r.id; }).sort(function (a, b) { return a.at - b.at; });
+  var empty = !Object.keys(S.devs).length;
+  m.innerHTML = (empty ? '<section class="card"><h2 class="h2">📦 처음 한 번: 조사 자료 넣기</h2><p class="hint">장부가 비어 있어요. 받은 <code>기기장부-가져오기.json</code> 파일을 고르면 실·기기·노트북 대여 기록이 한꺼번에 들어가요. 학교 자료라서 공개 저장소에는 두지 않고 이 파일로만 넣어요.</p><label class="btn main"><input type="file" id="seedF" accept=".json,application/json" hidden>파일 골라서 넣기</label></section>' : '') +
+    '<section class="card"><h2 class="h2">📮 신청함 <small>' + rq.length + '건</small></h2>' + (rq.length ? '<div class="dvs">' + rq.map(function (r) { return reqRow(r, true); }).join('') + '</div>' : '<div class="empty"><b>📭</b>기다리는 토너·대여 신청이 없어요</div>') +
+      (fixes.length ? '<h4 class="h4">열려 있는 수리 신청 ' + fixes.length + '건</h4><div class="dvs">' + fixes.map(function (r) { return repRow(r, true); }).join('') + '</div>' : '') +
+      (rqDone.length ? '<h4 class="h4">최근 처리</h4><div class="dvs">' + rqDone.map(function (r) { return reqRow(r, true); }).join('') + '</div>' : '') + '</section>' +
+    '<section class="card"><h2 class="h2">📥 선생님이 제출한 기기 정보 <small>' + subs.length + '건</small></h2>' + (subs.length ? '<div class="subs">' + subs.map(function (s) {
+      var d = s.dev ? S.devs[s.dev] : null, v = s.v || {}, T = TYPES[s.t] || TYPES.etc;
+      return '<div class="sub">' + (s.ph ? '<img src="' + BLANK + '" data-ph="sub:' + s.id + '" alt="제출한 라벨 사진">' : '<div class="sub-noph">사진 없음</div>') + '<div class="sub-m"><b>' + esc(s.loc) + ' · ' + esc(d ? devName(d) : T.l + ' (새 기기)') + '</b>' +
+        '<small>' + esc([v.mk, v.md].filter(Boolean).join(' ') || '제조사·모델 안 적음') + (v.sn ? ' · S/N ' + esc(v.sn) : '') + (v.yr ? ' · ' + v.yr + '년식' : '') + '</small>' + (v.memo ? '<small>메모: ' + esc(v.memo) + '</small>' : '') +
+        '<small class="muted">' + esc(s.who) + ' · ' + fmtFull(s.at) + '</small><div class="row"><button type="button" class="btn sm main" data-ok="' + s.id + '">장부에 반영</button><button type="button" class="btn sm ghost" data-no="' + s.id + '">돌려보내기</button></div></div></div>';
+    }).join('') + '</div>' : '<div class="empty"><b>📭</b>기다리는 제출이 없어요</div>') + '</section>' +
+    drawPlacesCard() +
+    '<section class="card"><h2 class="h2">내용연수 표</h2><p class="hint">조달청 고시 「내용연수」 별표 1의 숫자를 넣어요. 고시가 바뀌면 여기만 고치면 돼요. 0은 아직 안 넣은 종류예요.</p><div class="lifes">' +
+      TYPE_ORDER.map(function (t) { var L = S.life[t] || { y: 0 }; return '<label class="lf"><span>' + TYPES[t].i + ' ' + TYPES[t].l + (L.ok ? '' : ' <i class="tag">확인 전</i>') + '</span><input type="number" inputmode="numeric" min="0" max="30" data-life="' + t + '" value="' + (L.y || 0) + '" aria-label="' + TYPES[t].l + ' 내용연수"><em>년</em></label>'; }).join('') + '</div>' +
+      '<div class="row end"><button type="button" class="btn main" id="lifeOk">표 저장</button></div></section>' +
+    '<section class="card"><h2 class="h2">내보내기</h2><div class="row"><button type="button" class="btn" id="csvAll">📄 기기 장부 전체 (엑셀용 CSV)</button><button type="button" class="btn" id="csvLife">📄 내용연수 지남·도래 목록</button></div>' +
+      '<p class="hint">물품대장(취득일) 합치기는 K-에듀파인 엑셀 모양을 확인한 뒤 붙일 자리예요.</p></section>';
+  bindReqAdmin(m); bindPlaces(m);
+  if ($('seedF')) $('seedF').onchange = function (e) { var f = e.target.files && e.target.files[0]; if (f) f.text().then(importSeed, function () { toast('파일을 읽지 못했어요'); }); };
+  m.querySelectorAll('[data-ok]').forEach(function (b) {
+    b.onclick = function () {
+      var s = S.subs[b.dataset.ok], patch = Object.assign({ st: 'ok' }, s.v || {});   // 적은 것만 반영, 빈칸은 원래 값 그대로
+      b.disabled = true;
+      (s.ph ? DB.photo('sub', s.id) : Promise.resolve(null)).then(function (ph) {
+        if (ph) patch.ph = true;
+        var p = s.dev && S.devs[s.dev] ? DB.saveDev(s.dev, patch, 'ok', s.who + ' 선생님 제출을 반영').then(function () { return s.dev; }) : DB.addDev(Object.assign({ t: s.t, loc: s.loc, seat: s.seat || '' }, patch));
+        return p.then(function (did) { return ph ? DB.setPhoto('dev', did, ph) : null; });
+      }).then(function () { return DB.dropSub(s.id); }).then(function () { toast('장부에 반영했어요 ✅'); render(); }, function (e) { b.disabled = false; toast('반영하지 못했어요. ' + errWhy(e), 4500); });
+    };
+  });
+  m.querySelectorAll('[data-no]').forEach(function (b) { b.onclick = function () { ask('돌려보낼까요?', '제출 내용을 지워요. 그 기기는 다시 확인할 수 있어요.', { ok: '돌려보내기', danger: true }).then(function (v) { if (v) DB.dropSub(b.dataset.no).then(render); }); }; });
+  $('lifeOk').onclick = function () { m.querySelectorAll('[data-life]').forEach(function (i) { var y = Math.max(0, Math.min(30, Math.round(Number(i.value) || 0))), L = S.life[i.dataset.life] || (S.life[i.dataset.life] = { y: 0, ok: false }); if (L.y !== y) { L.y = y; L.ok = false; } }); document.activeElement.blur(); toast('표를 저장했어요. 현황에 바로 반영돼요'); render(); };
+  function csv(rows, name) {
+    var head = ['장소', '자리', '종류', '번호', '제조사', '모델명', '시리얼', '연식', '제조연월', '취득일', '내용연수(년)', '도래', '구분', '상태', '임대', '메모'];
+    var txt = [head].concat(rows.map(function (d) { var L = lifeOf(d, S.life); return [d.loc || d.fix || '', d.seat, TYPES[d.t].l, d.no, d.mk, d.md, d.sn, d.yr, d.mfg, d.acq, L.y || '', L.due || (L.dueY ? L.dueY + '년(추정)' : ''), { over: '지남', soon: '1년 안', ok: '여유' }[L.s] || '', DSTAT[d.st].l, d.rent ? '임대' : '', d.memo]; }))
+      .map(function (r) { return r.map(csvCell).join(','); }).join('\r\n');
+    if (window.LEDGER_NO_DL) {   // 미리보기 화면(파일 받기가 막힌 곳)에서는 내용만 보여 준다
+      openModal('<h3>' + esc(name) + '</h3><p class="hint">이 미리보기 화면에서는 파일 받기가 막혀 있어서 내용만 보여 드려요. (' + rows.length + '줄)</p><textarea rows="14" readonly style="font-size:13px;white-space:pre">' + esc(txt) + '</textarea>', { wide: true });
+      return;
+    }
+    downloadText(name, '\ufeff' + txt, 'text/csv;charset=utf-8'); toast(rows.length + '줄을 내려받았어요');
+  }
+  var sorted = all().sort(function (a, b) { return natCmp(a.loc || 'ㅎ', b.loc || 'ㅎ') || TYPE_ORDER.indexOf(a.t) - TYPE_ORDER.indexOf(b.t); });
+  $('csvAll').onclick = function () { csv(sorted, '기기장부_' + ymd(new Date()) + '.csv'); };
+  $('csvLife').onclick = function () { csv(sorted.filter(function (d) { var s = lifeOf(d, S.life).s; return alive(d) && (s === 'over' || s === 'soon'); }), '내용연수_' + ymd(new Date()) + '.csv'); };
+}
+/** 관리자: 토너·대여 신청 처리 */
+function bindReqAdmin(m) {
+  m.querySelectorAll('[data-rok]').forEach(function (b) {
+    b.onclick = function () {
+      var r = S.reqs[b.dataset.rok];
+      if (r.k === 'loan') { pickNbForReq(r); return; }
+      ask('토너를 나눠 줬나요?', esc(r.who) + ' · ' + esc(r.t), { input: '메모 (선택)', ok: '배부 완료' })
+        .then(function (v) { if (v == null) return; var p = { st: 'done' }; if (v && v !== true) p.res = String(v).slice(0, 200); DB.saveReq(r.id, p); if (r.dev && S.devs[r.dev]) DB.log(r.dev, 'toner', '배부 완료' + (p.res ? ' — ' + p.res : '')); toast('처리했어요 ✅'); render(); });
+    };
+  });
+  m.querySelectorAll('[data-rno]').forEach(function (b) { b.onclick = function () { var r = S.reqs[b.dataset.rno]; ask('반려할까요?', esc(r.who) + ' · ' + esc(r.t), { input: '이유를 적어 주세요', need: true, ok: '반려', danger: true }).then(function (v) { if (!v) return; DB.saveReq(r.id, { st: 'no', res: String(v).slice(0, 200) }); render(); }); }; });
+  m.querySelectorAll('[data-fix]').forEach(function (b) {   // 연습 화면에서만(실제 처리는 수리 처리판에서 한다)
+    b.onclick = function () { var r = S.reps.filter(function (x) { return x.id === b.dataset.fix; })[0]; ask('어떻게 처리했나요?', esc(r.loc) + ' · ' + esc(r.sym), { input: '조치 내용', need: true, ok: '처리 완료', chips: ['케이블 다시 연결', '부품 교체', '업체 수리 의뢰'] }).then(function (v) { if (!v) return; r.st = 'done'; r.res = v; (S.logs[r.did] = S.logs[r.did] || []).push({ at: nowMs(), who: who(), a: 'fix', t: v }); toast('처리했어요 ✅'); render(); }); };
+  });
+}
+function pickNbForReq(r) {
+  var free = nbFree(), same = free.filter(function (d) { return !r.nbm || nbModel(d) === r.nbm; }), list = same.length ? same : free;
+  var md = openModal('<h3>' + esc(r.who) + ' — 어느 노트북을 빌려주나요?</h3><p class="hint">' + esc(r.t) + (r.txt ? ' · ' + esc(r.txt) : '') + (r.nbm && !same.length && free.length ? '<br>신청한 모델은 남은 것이 없어서 다른 모델을 보여 드려요.' : '') + '</p>' + (list.length ? '<div class="chips">' + list.map(function (d) { return '<button type="button" class="chip" data-nb="' + d.id + '">' + (d.no ? d.no + '번 ' : '') + esc(nbModel(d)) + '</button>'; }).join('') + '</div>' : '<div class="empty">남은 노트북이 없어요</div>'));
+  md.el.querySelectorAll('[data-nb]').forEach(function (b) {
+    b.onclick = function () {
+      var d = S.devs[b.dataset.nb], L = { who: r.who, from: r.from || ymd(new Date()), dev: d.id, by: r.by }; if (d.mk) L.mk = d.mk;
+      DB.saveLoan(DB.newId('loan'), L); DB.log(d.id, 'loan', r.who);
+      DB.saveReq(r.id, { st: 'done', res: nbModel(d) }); md.close(); toast('빌려줬어요'); render();
+    };
+  });
+}
+/** 조사 자료 가져오기(장부가 비어 있을 때 한 번). 파일 글자는 자료일 뿐이고, 정해진 칸만 골라 담는다 */
+function importSeed(text) {
+  var j; try { j = JSON.parse(text); } catch (e) { toast('가져오기 파일이 아니에요'); return; }
+  if (!j || !Array.isArray(j.devs) || !Array.isArray(j.places)) { toast('가져오기 파일이 아니에요'); return; }
+  if (Object.keys(S.devs).length) { toast('장부에 이미 기기가 있어요. 비어 있을 때만 넣을 수 있어요'); return; }
+  var t0 = new Date(2026, 2, 11).getTime(), F = ['t', 'loc', 'seat', 'no', 'mk', 'md', 'sn', 'yr', 'st', 'rent', 'fix', 'memo'], n = 0;
+  j.devs.forEach(function (x) {
+    if (!x || !/^[a-z0-9]{1,20}$/.test(String(x.id)) || !TYPES[x.t]) return;
+    var d = { id: x.id, at: t0, up: t0 }; F.forEach(function (k) { if (x[k] !== undefined && x[k] !== '' && x[k] !== null) d[k] = x[k]; });
+    if (!DSTAT[d.st]) d.st = 'unk';
+    S.devs[d.id] = d; n++; if (x.pv) S.apv.pv[d.id] = String(x.pv).slice(0, 20);
+  });
+  S.places = j.places.filter(function (p) { return p && p.n && !/[.#$\[\]\/]/.test(p.n); }).map(function (p) { if (p.ap) S.apv.ap[p.n] = String(p.ap).slice(0, 20); return { n: String(p.n).slice(0, 30), g: ['학급', '특별실', '일반실'].indexOf(p.g) >= 0 ? p.g : '특별실' }; }).sort(function (a, b) { return natCmp(a.n, b.n); });
+  (j.loans || []).forEach(function (l) { if (!l || !l.who) return; var id = DB.newId('loan'), L = { id: id, who: String(l.who).slice(0, 30), at: t0 }; ['mk', 'from', 'dev', 'memo'].forEach(function (k) { if (l[k]) L[k] = l[k]; }); S.loans[id] = L; });
+  toast('기기 ' + n + '대, 실 ' + S.places.length + '곳을 넣었어요 ✅', 4500); render();
+}
+
+/* ════════════ 관리자: 실·직책 목록 고치기 (학년도가 바뀌면 여기서 손본다) ════════════ */
+function placeOf(n) { return S.places.filter(function (p) { return p.n === n; })[0]; }
+function drawPlacesCard() {
+  return '<section class="card"><div class="bar-row"><h2 class="h2">🏫 실·직책 목록 <small>' + S.places.length + '곳</small></h2><button type="button" class="btn sm main" id="plAdd">＋ 실 추가</button></div>' +
+    '<p class="hint">선생님이 처음 설정에서 고르는 목록이에요. 학급 수나 실 이름, 자리(직책)가 바뀌면 여기서 고쳐요.</p>' +
+    ['학급', '특별실', '일반실'].map(function (g) {
+      var ps = S.places.filter(function (p) { return p.g === g; }); if (!ps.length) return '';
+      return '<h4 class="h4">' + g + '</h4><div class="dvs pls">' + ps.map(function (p) {
+        var ss = seatsOf(p.n), n = roomDevs(p.n).length;
+        return '<button type="button" class="dv" data-pl="' + esc(p.n) + '"><span class="dv-m multi"><b>' + esc(p.n) + '</b><small>' + (ss.length ? esc(ss.map(function (x) { return x.k + (x.n > 1 ? ' ' + x.n + '자리' : ''); }).join(' · ')) : '직책 없음') + '</small></span><span class="dv-r"><span class="tag">' + n + '대</span><span class="tag">고치기</span></span></button>';
+      }).join('') + '</div>';
+    }).join('') + '</section>';
+}
+function bindPlaces(m) {
+  $('plAdd').onclick = function () { editPlace(null); };
+  m.querySelectorAll('[data-pl]').forEach(function (b) { b.onclick = function () { editPlace(b.dataset.pl); }; });
+}
+/** 실 하나 고치기(n 이 없으면 새로 만들기). 저장을 눌러야 한꺼번에 반영된다 */
+function editPlace(n) {
+  var p = n ? placeOf(n) : null, g = p ? p.g : '특별실', cnt = n ? roomDevs(n).length : 0;
+  var rows = n ? seatsOf(n).map(function (x) { return { old: x.k, k: x.k, n: all().filter(function (d) { return alive(d) && d.loc === n && d.seat && seatKey(d.seat) === x.k; }).length, del: false }; }) : [];
+  var md = openModal('<h3>' + (n ? '실 고치기' : '실 추가') + '</h3>' +
+    '<div class="fld"><label for="pN">실 이름</label><input id="pN" maxlength="30" placeholder="예: 방과후1, 4학년 3반" value="' + esc(n || '') + '"></div>' +
+    '<div class="fld"><span class="lbl">묶음</span><div class="seg" id="pG">' + ['학급', '특별실', '일반실'].map(function (x) { return '<button type="button" data-g="' + x + '" class="' + (x === g ? 'on' : '') + '">' + x + '</button>'; }).join('') + '</div></div>' +
+    '<div class="fld"><span class="lbl">자리(직책) <small>한 실에 여러 사람이 있을 때만 적어요</small></span><div id="pS" class="seats"></div><button type="button" class="btn ghost sm" id="pSAdd">＋ 직책 추가</button></div>' +
+    '<div class="d-act">' + (n ? '<button type="button" class="btn danger" id="pDel">실 지우기</button>' : '') + '<span class="grow"></span><button type="button" class="btn main big" id="pOk">저장</button></div>');
+  var box = md.el.querySelector('#pS');
+  function keep() { box.querySelectorAll('input').forEach(function (i) { rows[Number(i.dataset.i)].k = i.value; }); }
+  function draw(focusLast) {
+    box.innerHTML = rows.length ? rows.map(function (r, i) {
+      return '<div class="seat-ed' + (r.del ? ' del' : '') + '"><input data-i="' + i + '" maxlength="20" placeholder="예: 교감, 과학전담" aria-label="직책 이름" value="' + esc(r.k) + '"' + (r.del ? ' disabled' : '') + '>' +
+        '<span class="tag">' + (r.n ? '기기 ' + r.n + '대' : '기기 없음') + '</span><button type="button" class="btn sm ghost" data-rm="' + i + '">' + (r.del ? '되돌리기' : '빼기') + '</button></div>';
+    }).join('') : '<p class="muted">직책이 없어요. 혼자 쓰는 실이면 비워 두세요.</p>';
+    box.querySelectorAll('[data-rm]').forEach(function (b) {
+      b.onclick = function () { keep(); var r = rows[Number(b.dataset.rm)]; if (!r.old && !r.del) rows.splice(Number(b.dataset.rm), 1); else r.del = !r.del; draw(); };
+    });
+    if (focusLast) { var ins = box.querySelectorAll('input'); if (ins.length) ins[ins.length - 1].focus(); }
+  }
+  draw();
+  md.el.querySelector('#pSAdd').onclick = function () { keep(); rows.push({ old: '', k: '', n: 0, del: false }); draw(true); };
+  md.el.querySelectorAll('[data-g]').forEach(function (b) { b.onclick = function () { g = b.dataset.g; md.el.querySelectorAll('[data-g]').forEach(function (x) { x.classList.toggle('on', x === b); }); }; });
+  if (n) md.el.querySelector('#pDel').onclick = function () {
+    if (cnt) { toast('이 실에 기기 ' + cnt + '대가 있어요.\n기기를 먼저 다른 실로 옮기거나 불용 처리해 주세요', 4500); return; }
+    ask('“' + esc(n) + '”을(를) 목록에서 지울까요?', '선생님 처음 설정에서도 사라져요.', { ok: '지우기', danger: true }).then(function (v) {
+      if (!v) return; S.places = S.places.filter(function (x) { return x.n !== n; }); renamePlaceRefs(n, null); md.close(); toast('지웠어요'); render();
+    });
+  };
+  md.el.querySelector('#pOk').onclick = function () {
+    keep();
+    var name = md.el.querySelector('#pN').value.trim().replace(/\s+/g, ' '), live = rows.filter(function (r) { return !r.del; }), seen = {}, bad = '';
+    if (!name) { toast('실 이름을 적어 주세요'); return; }
+    if (name !== n && placeOf(name)) { toast('같은 이름의 실이 이미 있어요'); return; }
+    if (/[.#$\[\]\/]/.test(name)) { toast('실 이름에는 . # $ [ ] / 를 쓸 수 없어요'); return; }
+    live.forEach(function (r) { r.k = r.k.trim().replace(/\s+/g, ' '); if (!r.k) bad = '직책 이름이 빈 칸이 있어요'; else if (/\d$/.test(r.k)) bad = '직책 이름은 숫자로 끝나면 안 돼요 (번호는 자리 번호로 써요)'; else if (seen[r.k]) bad = '같은 직책이 두 번 있어요: ' + r.k; seen[r.k] = 1; });
+    if (bad) { toast(bad, 4000); return; }
+    var gone = rows.filter(function (r) { return r.del && r.n; });
+    var go = function () {
+      if (!p) { p = { n: name, g: g }; S.places.push(p); }
+      /* 직책: 뺀 자리의 기기는 '함께 쓰는 기기'로, 이름을 바꾼 자리는 기기에도 반영(번호는 그대로) */
+      rows.forEach(function (r) {
+        if (!r.old) return;
+        all().forEach(function (d) {
+          if (d.loc !== n || !d.seat || seatKey(d.seat) !== r.old) return;
+          if (r.del) { delete d.seat; DB.log(d.id, 'edit', '자리 “' + r.old + '” 없앰'); }
+          else if (r.k !== r.old) { d.seat = r.k + d.seat.slice(r.old.length); DB.log(d.id, 'edit', '자리 ' + r.old + ' → ' + r.k); }
+        });
+        if (S.me && S.me.seats && S.me.seats[n]) S.me.seats[n] = S.me.seats[n].map(function (k) { return k === r.old ? (r.del ? null : r.k) : k; }).filter(Boolean);
+      });
+      p.seats = live.map(function (r) { return r.k; }); p.g = g;
+      if (n && name !== n) { p.n = name; renamePlaceRefs(n, name); }
+      S.places.sort(function (a, b) { return natCmp(a.n, b.n); });
+      if (S.me) store('lg_me', S.me);
+      md.close(); toast('저장했어요'); render();
+    };
+    if (gone.length) ask('직책을 빼면', gone.map(function (r) { return esc(r.old) + ' 자리의 기기 ' + r.n + '대'; }).join(', ') + '가 “함께 쓰는 기기”로 바뀌어요. 기기는 지워지지 않아요.', { ok: '빼고 저장' }).then(function (v) { if (v) go(); }); else go();
+  };
+}
+/** 실 이름이 바뀌거나(to) 없어지면(null) 그 이름을 쓰는 곳을 모두 고친다 */
+function renamePlaceRefs(from, to) {
+  if (to) {
+    all().forEach(function (d) { if (d.loc === from) d.loc = to; });
+    Object.keys(S.reqs).forEach(function (k) { if (S.reqs[k].loc === from) S.reqs[k].loc = to; });
+    Object.keys(S.subs).forEach(function (k) { if (S.subs[k].loc === from) S.subs[k].loc = to; });
+    if (S.apv.ap[from]) { S.apv.ap[to] = S.apv.ap[from]; delete S.apv.ap[from]; }
+  }
+  if (!to) delete S.apv.ap[from];
+  if (S.room === from) S.room = to || '';
+  if (!S.me) return;
+  if (S.me.cls === from) S.me.cls = to || '';
+  S.me.rooms = S.me.rooms.map(function (r) { return r === from ? to : r; }).filter(Boolean);
+  if (S.me.seats[from]) { if (to) S.me.seats[to] = S.me.seats[from]; delete S.me.seats[from]; }
+  if (!S.me.rooms.length) S.me = null;
+  store('lg_me', S.me);
+}
+
+/* ────────────── 시작 ────────────── */
+function meLabel() { return S.me.name + ' (' + (S.me.cls || roomLabel(S.me.rooms[0])) + ')'; }
+function loadMe() {
+  var me = store('lg_me'); S.me = me && me.name && me.rooms && me.rooms.length ? me : null;
+  if (S.me) S.me.seats = S.me.seats || {};
+}
+/** 내 설정에 있는 실이 목록에서 없어졌으면 뺀다(관리자가 실 이름을 바꾸거나 지운 경우) */
+function fixMe() {
+  if (!S.me || !S.places.length) return;
+  var ok = function (r) { return S.places.some(function (p) { return p.n === r; }); }, before = S.me.rooms.length;
+  S.me.rooms = S.me.rooms.filter(ok); if (S.me.cls && !ok(S.me.cls)) S.me.cls = '';
+  if (!S.me.rooms.length) { S.me = null; store('lg_me', null); } else if (S.me.rooms.length !== before) store('lg_me', S.me);
+}
+function ledgerStart() {
+  loadMe();
+  $('btnRole').onclick = function () {
+    var to = function (adm) { S.admin = adm; S.editMe = false; S.back = null; S.room = ''; S.tab = adm ? 'home' : 'mine'; store('lg_view', adm ? 'a' : 't'); render(); window.scrollTo(0, 0); };
+    if (S.admin) { to(false); return; }
+    if (S.isAdmin) { to(true); return; }
+    DB.login().then(function (ok) { if (ok) { S.isAdmin = true; toast('관리자 화면이에요 👑'); to(true); } });
+  };
+  render();
+}

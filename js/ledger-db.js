@@ -1,0 +1,169 @@
+/**
+ * 기기 장부 — Firebase 저장 (ledger.js 의 DB.R)
+ *
+ * 저장 칸(모두 ldg/ 아래. 수리요청의 reqs·logs 와 섞이지 않게 따로 둔다)
+ *   ldg/devs/{id}        기기 한 대   {t, st, loc?, seat?, no?, mk?, md?, sn?, yr?, mfg?, acq?, price?, rent?, fix?, memo?, ph?, at, up}
+ *   ldg/dlogs/{id}/{키}   기기 이력    {at, who, a, t?}            ← 기기 카드를 열 때만 받는다
+ *   ldg/dph/{id}         라벨 사진    {d:'data:image/jpeg…', at}   ← 기기 카드를 열 때만 받는다
+ *   ldg/places           실 목록(배열) [{n, g, seats?:[직책…]}]
+ *   ldg/life/{종류}       내용연수 표  {y, ok?, src?}
+ *   ldg/apv              관리자만 읽음 {ap:{실 이름:AP 번호}, pv:{기기 id:프라이버시아이}}
+ *   ldg/loans/{id}       노트북 대여  {who, mk?, from?, to?, dev?, memo?, by?, at}
+ *   ldg/subs/{id}        선생님 제출  {dev?, loc, t, seat?, v:{mk,md,sn,yr,memo}, ph?, who, by, at}  → 관리자가 반영하면 지운다
+ *   ldg/sph/{id}         제출 사진    {d, at}
+ *   ldg/ureqs/{id}       토너·대여 신청 {k:'toner'|'loan', dev?, loc?, t, txt?, qty?, md?, from?, to?, nbm?, who, by, at, st, res?}
+ *   reqs/{id}.did        수리요청에 붙는 기기 번호(수리 신청은 기존 수리요청 앱에 그대로 접수한다)
+ *
+ * 쓰는 방법 두 가지
+ *   - 선생님(누구나): 제출·신청만. 아래 addSub·addReq·cancelReq·addRep 가 정해진 칸에 바로 쓴다(규칙도 그것만 허락).
+ *   - 관리자(hosts/{uid} = 관리자 PIN): 화면이 S 를 먼저 고치고, commit() 이 서버에서 받은 모습(SNAP)과 달라진 것만 한 번에 쓴다.
+ *     → 화면 코드는 "무엇을 고쳤는지"를 따로 알릴 필요가 없다. 대신 commit 은 그 칸을 한 번이라도 받은 뒤에만 쓴다(빈 값으로 덮어쓰기 방지).
+ */
+'use strict';
+(function () {
+  var COLS = { devs: 'devs', loans: 'loans', subs: 'subs', ureqs: 'reqs' };   // 서버 칸 이름 → S 의 이름
+  var SNAP = { devs: {}, loans: {}, subs: {}, ureqs: {}, places: '', life: '', apv: '' };
+  var got = {}, started = false, adminOn = false;
+
+  /** 서버에 쓸 모양: id·빈 값은 뺀다 */
+  function strip(o) { var c = {}; Object.keys(o).forEach(function (k) { if (k !== 'id' && o[k] !== undefined && o[k] !== null && o[k] !== '') c[k] = o[k]; }); return c; }
+  /** 키 순서와 상관없이 같은 값이면 같은 글자가 되게 */
+  function canon(v) {
+    if (Array.isArray(v)) return '[' + v.map(canon).join(',') + ']';
+    if (v && typeof v === 'object') return '{' + Object.keys(v).sort().map(function (k) { return JSON.stringify(k) + ':' + canon(v[k]); }).join(',') + '}';
+    return JSON.stringify(v === undefined ? null : v);
+  }
+  function placesOut() { return S.places.map(function (p) { var o = { n: p.n, g: p.g }; if (p.seats && p.seats.length) o.seats = p.seats.slice(); return o; }); }
+  function lifeOut() { var o = {}; Object.keys(S.life).forEach(function (t) { var L = S.life[t]; o[t] = { y: Number(L.y) || 0, ok: !!L.ok }; if (L.src) o[t].src = String(L.src).slice(0, 80); }); return o; }
+  function apvOut() { return { ap: strip(S.apv.ap), pv: strip(S.apv.pv) }; }
+
+  function ready() {
+    if (!(got.devs && got.places && got.loans && got.subs && got.ureqs && got.life)) return;
+    S.state = 'ok'; fixMe();
+    if (!started) { started = true; ledgerStart(); } else dataChanged();
+  }
+  function denied(e) {   // 규칙이 예전 것이면 ldg 를 읽지 못한다
+    console.warn('[ledger] 읽기 거절', e);
+    if (S.state === 'ok') return;
+    S.state = 'rules'; if (!started) { started = true; ledgerStart(); } else render();
+  }
+  function listen() {
+    Object.keys(COLS).forEach(function (name) {
+      FB.on('ldg/' + name, function (v) {
+        var o = {}, sn = {}; v = v || {};
+        Object.keys(v).forEach(function (k) { var r = v[k]; if (!r || typeof r !== 'object') return; r.id = k; o[k] = r; sn[k] = canon(strip(r)); });
+        S[COLS[name]] = o; SNAP[name] = sn; got[name] = 1; ready();
+      }, denied);
+    });
+    FB.on('ldg/places', function (v) {
+      var a = []; if (v) (Array.isArray(v) ? v : Object.keys(v).map(function (k) { return v[k]; })).forEach(function (p) { if (p && p.n) a.push({ n: p.n, g: p.g || '특별실', seats: p.seats ? (Array.isArray(p.seats) ? p.seats : Object.keys(p.seats).map(function (k) { return p.seats[k]; })).filter(Boolean) : [] }); });
+      S.places = a.sort(function (x, y) { return natCmp(x.n, y.n); }); SNAP.places = canon(placesOut()); got.places = 1; ready();
+    }, denied);
+    FB.on('ldg/life', function (v) {
+      var L = JSON.parse(JSON.stringify(DEF_LIFE)); v = v || {};
+      Object.keys(v).forEach(function (t) { if (L[t] && v[t]) { L[t].y = Number(v[t].y) || 0; L[t].ok = !!v[t].ok; if (v[t].src) L[t].src = v[t].src; } });
+      S.life = L; SNAP.life = canon(lifeOut()); got.life = 1; ready();
+    }, denied);
+    /* 수리요청(최근 300건): 기기 카드의 '수리 중'·수리 기록, 선생님의 내 신청에 쓴다 */
+    FB.onLast('reqs', 300, function (v) {
+      v = v || {};
+      S.reps = Object.keys(v).map(function (k) { var q = v[k] || {}; return { id: k, no: q.no, loc: q.loc, dev: q.dev, did: q.did, sym: q.sym, txt: q.txt, urg: q.urg, at: q.at, st: q.st, by: q.by, name: q.name, res: q.res }; });
+      if (started) dataChanged();
+    }, function (e) { console.warn('[ledger] reqs', e); });
+    FB.on('config', function (v) { S.cfg = cfgOf(v); }, function () {});
+  }
+  function adminListen() {
+    if (adminOn) return; adminOn = true; S.isAdmin = true;
+    FB.on('ldg/apv', function (v) {
+      v = v || {}; S.apv = { ap: v.ap || {}, pv: v.pv || {} }; SNAP.apv = canon(apvOut()); got.apv = 1; if (started) dataChanged();
+    }, function (e) { console.warn('[ledger] apv', e); });
+  }
+
+  var R = {
+    newId: function (kind) { return FB.key('ldg/' + kind); },
+    log: function (id, e) { FB.set('ldg/dlogs/' + id + '/' + FB.key('ldg/dlogs/' + id), e).then(null, function (x) { console.warn('[ledger] 이력', x); }); },
+    addSub: function (s, photo) {
+      var up = {}; up['subs/' + s.id] = strip(s);
+      if (photo) up['sph/' + s.id] = { d: photo, at: s.at };
+      if (s.dev) up['dlogs/' + s.dev + '/' + FB.key('ldg/dlogs/' + s.dev)] = { at: s.at, who: String(s.who).slice(0, 30), a: 'sub' };
+      return FB.update('ldg', up).then(null, function (e) { delete S.subs[s.id]; delete S.photos.sub[s.id]; throw e; });
+    },
+    addReq: function (r) { return FB.set('ldg/ureqs/' + r.id, strip(r)).then(function () { return r.id; }); },
+    cancelReq: function (id) { return FB.set('ldg/ureqs/' + id + '/st', 'cancel'); },
+    /** 수리요청 앱과 같은 방법으로 접수: 접수번호(seq) → reqs·logs 한 번에 → 텔레그램 알림. 기기 번호(did)와 기기 이력만 더한다 */
+    addRep: function (q) {
+      var now = FB.now(), name = String(S.me.name).slice(0, 20);
+      return FB.tx('seq', function (n) { return (n || 0) + 1; }).then(function (r) {
+        if (!r.committed) throw new Error('접수번호를 받지 못했어요');
+        var no = r.snapshot.val(), id = FB.key('reqs'), up = {};
+        var rq = { no: no, loc: String(q.loc).slice(0, 40), dev: q.dev, sym: String(q.sym).slice(0, 300), urg: !!q.urg, name: name, by: FB.uid, at: now, up: now, st: 'new', ph: 0, did: q.did };
+        if (q.locD) rq.locD = String(q.locD).slice(0, 60);
+        if (q.txt) rq.txt = String(q.txt).slice(0, 1000);
+        up['reqs/' + id] = rq;
+        up['logs/' + id + '/' + FB.key('logs/' + id)] = { at: now, who: name, a: 'new' };
+        up['ldg/dlogs/' + q.did + '/' + FB.key('ldg/dlogs/' + q.did)] = { at: now, who: name, a: 'rep', t: String(q.sym).slice(0, 300) };
+        return FB.update('', up).then(function () { notify(S.cfg && S.cfg.gas, id, 'new'); return { id: id, no: no }; });
+      });
+    },
+    photo: function (kind, id) { return FB.get('ldg/' + (kind === 'dev' ? 'dph' : 'sph') + '/' + id).then(function (v) { if (v && v.d) { S.photos[kind][id] = v.d; return v.d; } return null; }, function () { return null; }); },
+    setPhoto: function (kind, id, data) { return FB.set('ldg/dph/' + id, { d: data, at: FB.now() }); },
+    loadDev: function (id) { return FB.get('ldg/dlogs/' + id).then(function (v) { v = v || {}; S.logs[id] = Object.keys(v).map(function (k) { return v[k]; }); }); },
+    /* 라벨 글자 읽기(Gemini)는 아직 연결하지 않았다 → 사진만 붙는다 */
+    readLabel: function () { return Promise.resolve(null); },
+    /** 관리자 PIN: 수리 처리판과 같은 방법(hosts/{내 번호}에 넣은 값이 관리자 PIN 과 같으면 규칙이 인정) */
+    login: function () {
+      return new Promise(function (res) {
+        var done = false;
+        var md = openModal('<h3>👑 관리자 PIN</h3><p class="hint">수리 처리판과 같은 관리자 PIN이에요. 이 기기에 기억돼요.</p>' +
+          '<form id="lgF"><input id="lgPin" type="password" autocomplete="current-password" maxlength="30" aria-label="관리자 PIN"><div class="row end"><button type="submit" class="btn main" id="lgOk">확인</button></div></form>',
+          { onClose: function () { if (!done) res(false); } });
+        var inp = md.el.querySelector('#lgPin'), btn = md.el.querySelector('#lgOk'); setTimeout(function () { inp.focus(); }, 50);
+        md.el.querySelector('#lgF').onsubmit = function (e) {
+          e.preventDefault();
+          var pin = inp.value.trim(), path = 'hosts/' + FB.uid; if (pin.length < 6) { toast('PIN은 6자 이상이에요'); return; }
+          btn.disabled = true;
+          FB.get(path).then(null, function () { return null; }).then(function (old) {
+            return FB.set(path, pin).then(function () { return FB.get('aadm'); }).then(function () { adminListen(); done = true; md.close(); res(true); },
+              function () {   // 틀렸으면 예전 값으로 되돌린다(처리자 PIN 으로 들어와 있던 기기를 망가뜨리지 않게)
+                (old ? FB.set(path, old) : FB.remove(path)).then(null, function () {});
+                btn.disabled = false; inp.value = ''; inp.focus(); toast('관리자 PIN이 아니에요');
+              });
+          });
+        };
+      });
+    },
+    /** 관리자가 고친 것 쓰기: 서버에서 받은 모습과 달라진 기록만 골라 한 번에 */
+    commit: function () {
+      if (!S.isAdmin) return Promise.resolve();
+      var up = {}, undo = [];
+      Object.keys(COLS).forEach(function (name) {
+        if (!got[name]) return;
+        var cur = S[COLS[name]], sn = SNAP[name], keys = {};
+        Object.keys(cur).forEach(function (k) { keys[k] = 1; }); Object.keys(sn).forEach(function (k) { keys[k] = 1; });
+        Object.keys(keys).forEach(function (k) {
+          var rec = cur[k] ? strip(cur[k]) : null, a = rec ? canon(rec) : null, b = sn[k] === undefined ? null : sn[k];
+          if (a === b) return;
+          up[name + '/' + k] = rec; undo.push([name, k, b]);
+          if (a === null) { delete sn[k]; if (name === 'subs') up['sph/' + k] = null; } else sn[k] = a;
+        });
+      });
+      [['places', placesOut], ['life', lifeOut], ['apv', apvOut]].forEach(function (x) {
+        if (!got[x[0]]) return;
+        var v = x[1](), c = canon(v); if (c === SNAP[x[0]]) return;
+        up[x[0]] = v; undo.push([x[0], null, SNAP[x[0]]]); SNAP[x[0]] = c;
+      });
+      if (!Object.keys(up).length) return Promise.resolve();
+      return FB.update('ldg', up).then(null, function (e) {
+        /* 실패하면 '안 쓴 것'으로 되돌려 다음에 다시 시도하게 한다 */
+        undo.forEach(function (u) { if (u[1] === null) SNAP[u[0]] = u[2]; else if (u[2] === null) delete SNAP[u[0]][u[1]]; else SNAP[u[0]][u[1]] = u[2]; });
+        toast('저장하지 못했어요. ' + errWhy(e) + '\n새로고침한 뒤 다시 해 주세요', 6000);
+      });
+    }
+  };
+
+  DB.R = R; DB.canFix = false;   // 수리 처리는 수리 처리판(staff.html)에서 한다
+  fbReady.then(function (FB) {
+    DB.uid = FB.uid;
+    return FB.get('aadm').then(function () { adminListen(); if (store('lg_view') === 'a') S.admin = true; }, function () {}).then(listen);
+  }, fbFail);
+})();

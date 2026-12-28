@@ -443,12 +443,12 @@ function openShoot(id) {
     var file = e.target.files && e.target.files[0]; if (!file) return;
     keepNow();   // 사진을 읽는 동안 다시 그리므로, 그 전에 고른 값을 챙겨 둔다
     var touched = { yr: String(cur.yr) !== String(d.yr || '') };
-    var box = md.el.querySelector('.shot'); box.innerHTML = '<div class="shot-busy"><div class="spin" aria-hidden="true"></div>사진을 준비하는 중…</div>'; busy = true;
+    var box = md.el.querySelector('.shot'); box.innerHTML = '<div class="shot-busy"><div class="spin" aria-hidden="true"></div>' + (window.FB && window.FB.aiOn ? '사진 속 글자를 읽는 중…' : '사진을 준비하는 중…') + '</div>'; busy = true;
     shrinkPhoto(file).then(function (data) {
       if (!data) { busy = false; box.innerHTML = '<div class="note warn">사진을 쓰지 못했어요. 아래에서 직접 골라 주세요.</div>'; return; }
       photo = data;
       return DB.readLabel(data, isNew ? { t: cur.t || 'pc' } : d).then(null, function () { return null; }).then(function (v) {
-        busy = false; box.innerHTML = '<img class="shot-img" src="' + data + '" alt="찍은 라벨 사진">' + (v ? '' : '<p class="hint">사진을 붙였어요. 정보담당이 사진을 보고 채울 수 있어요.</p>');
+        busy = false; box.innerHTML = '<img class="shot-img" src="' + data + '" alt="찍은 라벨 사진">' + (v ? '' : '<p class="hint">' + (window.FB && window.FB.aiOn ? '글자를 읽지 못했어요. 사진은 붙였으니 아는 것만 골라 주세요.' : '사진을 붙였어요. 정보담당이 사진을 보고 채울 수 있어요.') + '</p>');
         keepNow();
         /* 방금 손으로 고른 값은 그대로 두고, 빈칸이거나 조사 때 값 그대로인 칸만 라벨 값으로 채운다 */
         if (v) ['mk', 'md', 'sn', 'yr'].forEach(function (k) { if (v[k] && (!String(cur[k]).trim() || (k === 'yr' && !touched.yr))) cur[k] = v[k]; });

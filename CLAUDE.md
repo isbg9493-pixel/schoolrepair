@@ -13,7 +13,7 @@
 | `setup.html` + `js/setup.js` + `css/setup.css` | 다른 학교 공유용: `#guide` 소개 / `#connect` Firebase 연결 → 처리판 주소 |
 | `ledger.html` + `js/ledger.js` + `js/ledger-db.js` + `css/ledger.css` | **📒 기기 장부**(2026-12-29). 정보화기기를 한 대씩 관리(위치·연식·내용연수·이력). 선생님: 처음 한 번 성함·우리 반·맡은 실(직책) → 🏠 내 교실(✅ 확인 = 대장 작성, 🔧 수리 신청, 토너 신청) · 📋 내 신청 · 💼 노트북(빌릴 수 있는 것만 보고 신청). 관리자(👑 관리자 PIN, 처리판과 같은 `hosts` 방식): 📊 현황(종류별) · 🗂️ 목록(실별·종류별) · 📷 촬영 · 💼 노트북 대여·반납 · ⚙️ 관리(신청함·제출 반영·실/직책 목록·내용연수 표·CSV·처음 한 번 조사 자료 가져오기). 자세한 규칙은 아래 **6. 기기 장부** |
 | `js/common.js` | 공통(일반 스크립트): fbReady·toast·store·esc·openModal·**ask**(확인창, 글 칸·빠른 칩), **STATUS·ACT**, 기본 장소·기기·증상(`DEF_LOCS`, `DEF_DEVS`), `cfgOf`, `devOf`, 날짜(`fmtDT`, `daysSince`, `ago`, `ageBadge`), `viewSt`, `reqLine`, **`TIPS`·`tipsFor`**(기기 → 증상 → 먼저 해 볼 것, 없으면 다른 기기의 같은 증상 → 기기 기본 `_`), **`shrinkPhoto`**(긴 변 1280 JPEG, 69만 자 넘으면 더 줄임), **`notify`**(GAS 로 id 만 보냄), CSV 도구 |
-| `js/fb.js` | Firebase 연결(모듈). 다른 파일은 `window.FB` 만 쓴다. 저장 키 `rp_fb`. `FB.onLast(p, n, cb)` = at 순 최근 n개, `FB.key(p)` = push 키만 |
+| `js/fb.js` | Firebase 연결(모듈, SDK 12.19.0 — 버전을 바꿀 땐 fb.js 5곳·setup.js 3곳을 함께). 다른 파일은 `window.FB` 만 쓴다. `FB.ai(parts)` = Gemini(App Check 키가 있을 때만, `FB.aiOn`). App Check 는 시작할 때가 아니라 **처음 Gemini 를 부를 때** 켠다(로그인이 reCAPTCHA 를 기다리다 수리 요청까지 멈추지 않게). 저장 키 `rp_fb`. `FB.onLast(p, n, cb)` = at 순 최근 n개, `FB.key(p)` = push 키만 |
 | `js/config.js` | `DEFAULT_FB` 연결 코드 (비밀 아님) |
 | `database.rules.json` | 보안 규칙. **바꾸면 콘솔에 다시 게시** + 맨 끝 `_rv/{버전}` 과 staff.js `RULES_VER` 을 함께 올린다(예전 버전 키는 지우지 않는다 — 캐시된 화면이 경고를 띄우지 않게). 규칙 정규식에 한글을 쓰지 않는다 |
 | `gas/notify.gs` | 텔레그램 중계기(구글 앱스 스크립트). 맨 위에 설치 순서. 토큰은 스크립트 속성에만 |
@@ -100,7 +100,8 @@ reqs/{id}.did        수리 신청은 따로 만들지 않고 **기존 수리요
 - **자리(직책)**: 기기의 `seat` 과 `places[].seats` 를 합쳐 보여 준다. '학생 01'~'학생 34'처럼 끝 번호만 다른 자리는 한 묶음(`seatKey`). 직책 이름은 숫자로 끝나면 안 된다.
 - **선생님 설정**(성함·우리 반·맡은 실·직책)은 그 기기의 `lg_me`(localStorage)에만 둔다. 서버에 사람 명단을 만들지 않는다.
 - **조사 자료는 저장소에 올리지 않는다**(공개 저장소). ⚙️ 관리 → 처음 한 번 `기기장부-가져오기.json` 파일을 골라 넣는다(`importSeed`, 장부가 비어 있을 때만).
-- **아직 연결 안 한 것**: 라벨 사진 글자 읽기(`DB.R.readLabel` — 지금은 사진만 붙음), 물품대장(취득일) 합치기, 수리 요청 화면(index.html)에서 기기 고르기.
+- **라벨 사진 글자 읽기**: `DB.R.readLabel` → `FB.ai`(fb.js, Firebase AI Logic·Gemini Developer API, 이수증 모음함과 같은 방식). `config.js` 의 `FB_APP_ID`(웹 앱 ID — 없으면 SDK 가 `no-app-id` 로 거절)와 `APP_CHECK_KEY`(reCAPTCHA Enterprise 키 ID)가 **둘 다** 있을 때만 켜지고, 비어 있으면 사진만 붙는다. 답은 제조사·모델·시리얼·연식 네 칸만 받아 길이·모양을 확인한 뒤 칸에 채우고, 손으로 먼저 고른 값은 덮어쓰지 않는다. 20초 넘으면 기다리지 않는다. 콘솔 준비 순서: reCAPTCHA 키(웹, 체크박스 끔, 도메인 `isbg9493-pixel.github.io`) → App Check 에 웹 앱 등록 → AI Logic 에서 Gemini Developer API 시작.
+- **아직 연결 안 한 것**: 물품대장(취득일) 합치기, 수리 요청 화면(index.html)에서 기기 고르기, 토너·대여 신청 알림.
 - 선생님 화면에는 전체 현황·목록 탭을 두지 않는다(자기 실과 신청만). 임대 기기도 토너는 학교가 사므로 토너 단추는 프린터·복사기 모두에 둔다.
 
 ## 디자인 기준 (2026-12-20 Apple 디자인 검토)

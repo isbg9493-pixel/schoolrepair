@@ -4,9 +4,9 @@
  *   - firebaseConfig 읽기 → 연결 코드(apiKey.projectId.region) 만들기
  *   - 연결 시험: 익명 로그인 → config 읽기(규칙이 게시됐는지) → 처리판 주소 안내
  */
-import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
-import { getAuth, signInAnonymously } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
-import { getDatabase, ref, get } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js';
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js';
+import { getAuth, signInAnonymously } from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js';
+import { getDatabase, ref, get } from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-database.js';
 import { configFromCode } from './fb.js';
 
 let rulesText = '';

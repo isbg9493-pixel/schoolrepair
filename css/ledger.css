@@ -173,3 +173,7 @@ button.dv:hover{border-color:var(--main)}
 @media (max-width:640px){.sum.four{grid-template-columns:repeat(2,1fr)}}
 .steps-ol{margin:8px 0 0;padding-left:22px;line-height:1.8}
 a.btn.sm{text-decoration:none}
+
+/* 내용연수 표 근거 */
+.life-src{margin:8px 0 0;padding-left:18px;font-size:13px;line-height:1.55}
+.life-src li{margin:4px 0}

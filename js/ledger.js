@@ -27,17 +27,23 @@ var TYPES = {
 };
 var TYPE_ORDER = ['pc', 'nb', 'monitor', 'tv', 'board', 'proj', 'print', 'copier', 'etc'];
 
-/* ── 내용연수 표 (조달청 고시 「내용연수」 기준. ok=false 는 현행 별표 대조 전, y=0 은 아직 안 넣음) ──
-   관리 탭에서 고칠 수 있다. 고시는 3년마다 다시 검토되므로 숫자를 코드에 못 박지 않는다 */
+/* ── 내용연수 표 ──
+   출처: 조달청 고시 「내용연수」 [별표 1] 내용연수표(차량 제외) — 국가법령정보센터(law.go.kr)에 실린 별표에서 2026-12-29 에 옮김
+        (시행 2025.1.1., 조달청고시 제2024-30호). 경남 학교업무 도움자료 「물품 업무 유의 사항 안내(재정과-30315, 2025.12.8.)」는
+        품목별 표를 싣지 않고 "불용 결정 전에 조달청 고시를 직접 확인"하라고 안내한다(공문 예시의 LCD패널또는모니터 5년은 별표와 같다).
+   ok=false 는 품목 분류에 따라 달라질 수 있어 물품대장(K-에듀파인)의 내용연수로 확인이 필요한 것.
+   관리 탭에서 고칠 수 있다. 고시는 3년마다 다시 검토되므로 불용 결정 전에는 반드시 현행 고시·물품대장을 다시 본다 */
+/* src = 근거(서버에 80자까지 저장), note = 물품대장으로 확인할 점(코드에만 있고 저장하지 않는다) */
+var LIFE_SRC = '조달청 고시 내용연수 별표 1(2025.1.1. 시행) ';
 var DEF_LIFE = {
-  pc:      { y: 5, ok: true,  src: '2025.1.1. 시행 고시' },
-  nb:      { y: 6, ok: true,  src: '2025.1.1. 시행 고시' },
-  tv:      { y: 9, ok: false, src: '2023년 보도 기준 — 현행 별표 확인 필요' },
-  monitor: { y: 0, ok: false, src: '' },
-  board:   { y: 0, ok: false, src: '' },
-  proj:    { y: 0, ok: false, src: '' },
-  print:   { y: 0, ok: false, src: '' },
-  copier:  { y: 0, ok: false, src: '' },
+  pc:      { y: 5, ok: true,  src: LIFE_SRC + '데스크톱컴퓨터 5년', note: '일체형컴퓨터로 올라 있는 것은 6년이에요.' },
+  nb:      { y: 6, ok: true,  src: LIFE_SRC + '노트북컴퓨터 6년' },
+  monitor: { y: 5, ok: true,  src: LIFE_SRC + 'LCD패널또는모니터 5년' },
+  tv:      { y: 9, ok: true,  src: LIFE_SRC + '텔레비전 9년' },
+  board:   { y: 8, ok: false, src: LIFE_SRC + '인터랙티브화이트보드 8년', note: '물품대장에 터치스크린모니터·영상정보디스플레이장치로 올라 있으면 7년이에요. 물품대장의 품명을 확인해 주세요.' },
+  proj:    { y: 9, ok: true,  src: LIFE_SRC + '비디오프로젝터 9년' },
+  print:   { y: 6, ok: false, src: LIFE_SRC + '레이저·다기능프린터 6년', note: '잉크젯프린터는 5년이에요. 잉크젯이 있으면 물품대장을 확인해 주세요.' },
+  copier:  { y: 6, ok: true,  src: LIFE_SRC + '복사기·다기능복사기 6년' },
   etc:     { y: 0, ok: false, src: '' }
 };
 
@@ -789,8 +795,9 @@ function drawAdmin(m) {
         '<small class="muted">' + esc(s.who) + ' · ' + fmtFull(s.at) + '</small><div class="row"><button type="button" class="btn sm main" data-ok="' + s.id + '">장부에 반영</button><button type="button" class="btn sm ghost" data-no="' + s.id + '">돌려보내기</button></div></div></div>';
     }).join('') + '</div>' : '<div class="empty"><b>📭</b>기다리는 제출이 없어요</div>') + '</section>' +
     drawPlacesCard() +
-    '<section class="card"><h2 class="h2">내용연수 표</h2><p class="hint">조달청 고시 「내용연수」 별표 1의 숫자를 넣어요. 고시가 바뀌면 여기만 고치면 돼요. 0은 아직 안 넣은 종류예요.</p><div class="lifes">' +
+    '<section class="card"><h2 class="h2">내용연수 표</h2><p class="hint">조달청 고시 「내용연수」 별표 1의 숫자예요. 고시가 바뀌면 여기만 고치면 돼요. <i class="tag">확인 전</i>은 품목 분류에 따라 달라질 수 있는 종류, 0은 아직 안 넣은 종류예요.</p><div class="lifes">' +
       TYPE_ORDER.map(function (t) { var L = S.life[t] || { y: 0 }; return '<label class="lf"><span>' + TYPES[t].i + ' ' + TYPES[t].l + (L.ok ? '' : ' <i class="tag">확인 전</i>') + '</span><input type="number" inputmode="numeric" min="0" max="30" data-life="' + t + '" value="' + (L.y || 0) + '" aria-label="' + TYPES[t].l + ' 내용연수"><em>년</em></label>'; }).join('') + '</div>' +
+      '<details class="more"><summary>근거 보기</summary><ul class="life-src">' + TYPE_ORDER.filter(function (t) { return (S.life[t] || {}).src; }).map(function (t) { var L = S.life[t], n = (DEF_LIFE[t] || {}).note; return '<li><b>' + TYPES[t].l + '</b> ' + esc(L.src) + (n ? '<br><span class="muted">' + esc(n) + '</span>' : '') + '</li>'; }).join('') + '</ul><p class="hint">불용 결정 전에는 K-에듀파인 물품대장의 내용연수와 현행 조달청 고시를 꼭 다시 확인해 주세요. 지나도 쓸 수 있으면 계속 쓰는 것이 원칙이에요.</p></details>' +
       '<div class="row end"><button type="button" class="btn main" id="lifeOk">표 저장</button></div></section>' +
     '<section class="card"><h2 class="h2">내보내기</h2><div class="row"><button type="button" class="btn" id="csvAll">📄 기기 장부 전체 (엑셀용 CSV)</button><button type="button" class="btn" id="csvLife">📄 내용연수 지남·도래 목록</button></div>' +
       '<p class="hint">물품대장(취득일) 합치기는 K-에듀파인 엑셀 모양을 확인한 뒤 붙일 자리예요.</p></section>';

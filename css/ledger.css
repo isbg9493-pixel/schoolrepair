@@ -177,3 +177,13 @@ a.btn.sm{text-decoration:none}
 /* 내용연수 표 근거 */
 .life-src{margin:8px 0 0;padding-left:18px;font-size:13px;line-height:1.55}
 .life-src li{margin:4px 0}
+
+/* 사진 여러 장 */
+.shots{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;width:100%}
+.shots .shot-img{max-height:200px;max-width:calc(50% - 4px)}
+.shots.edit .shot-t{position:relative;width:calc(25% - 6px);min-width:68px;aspect-ratio:1}
+.shots.edit .shot-t img{width:100%;height:100%;object-fit:cover;border-radius:12px;border:1.5px solid var(--line);display:block}
+.shot-x{position:absolute;top:-8px;right:-8px;width:32px;height:32px;border-radius:50%;border:2px solid #fff;background:#1f2937;color:#fff;font-size:14px;font-weight:900;cursor:pointer;display:grid;place-items:center}
+.shot-add.sm{min-height:64px;flex-direction:row;flex-wrap:wrap;gap:8px;font-size:16px}
+.shot-add.sm b{font-size:22px}
+.fld.same select{border-color:var(--main)}

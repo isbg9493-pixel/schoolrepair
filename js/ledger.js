@@ -107,6 +107,7 @@ if (typeof module !== 'undefined') module.exports = { lifeOf: lifeOf, addYears: 
 var S = {
   devs: {}, places: [], loans: {}, subs: {}, reqs: {}, reps: [], logs: {}, life: JSON.parse(JSON.stringify(DEF_LIFE)),
   apv: { ap: {}, pv: {} },            // 관리자만 받는 값: 실별 AP 번호, PC별 프라이버시아이
+  round: null,                       // 학년도 조사 {y: 2027, at} — 없으면 처음 조사(조사 자료 확인)
   photos: { dev: {}, sub: {} },      // 한 번 받은 사진은 여기 둔다
   cfg: null,                          // 수리요청 앱 설정(config) — 텔레그램 알림 주소
   state: 'load',                      // load 불러오는 중 | rules 규칙 미게시 | ok
@@ -133,12 +134,22 @@ var DB = {
     d.up = nowMs(); DB.log(id, a, t); return Promise.resolve();
   },
   addDev: function (d) { var id = DB.newId('dev'); d.id = id; d.at = d.up = nowMs(); S.devs[id] = d; DB.log(id, 'add'); return Promise.resolve(id); },
-  /** 선생님 제출. photo 는 data URL(없으면 '') */
-  addSub: function (s, photo) {
-    s.id = DB.newId('sub'); s.at = nowMs(); s.by = DB.uid; if (photo) { s.ph = true; S.photos.sub[s.id] = photo; }
+  /** 선생님 제출. photos 는 data URL 배열(최대 4장, 없으면 []). 첫 장이 대표 사진 */
+  addSub: function (s, photos) {
+    photos = (Array.isArray(photos) ? photos : photos ? [photos] : []).slice(0, MAX_SHOTS);
+    s.id = DB.newId('sub'); s.at = nowMs(); s.by = DB.uid;
+    if (photos.length) { s.ph = true; if (photos.length > 1) s.pn = photos.length; S.photos.sub[s.id] = photos; }
     S.subs[s.id] = s;
     if (s.dev) (S.logs[s.dev] = S.logs[s.dev] || []).push({ at: s.at, who: s.who, a: 'sub' });
-    return DB.R ? DB.R.addSub(s, photo) : Promise.resolve();
+    return DB.R ? DB.R.addSub(s, photos) : Promise.resolve();
+  },
+  /** 새 학년도 조사 시작(관리자): 기기 정보는 그대로 두고 '확인됨'만 '미확인'으로 돌린다 → 각 실에서 올해도 있는지 다시 확인.
+      보관·불용 검토·불용 완료는 건드리지 않는다. 돌려놓은 대수를 돌려준다 */
+  startRound: function (y) {
+    var n = 0, at = nowMs();
+    all().forEach(function (d) { if (d.st === 'ok') { d.st = 'unk'; d.up = at; n++; } });
+    S.round = { y: y, at: at };
+    return (DB.R ? DB.R.setRound(S.round) : Promise.resolve()).then(function () { return n; });
   },
   dropSub: function (id) { delete S.subs[id]; delete S.photos.sub[id]; return Promise.resolve(); },
   saveLoan: function (id, patch) { var l = S.loans[id] || (S.loans[id] = { id: id, at: nowMs() }); Object.keys(patch).forEach(function (k) { if (patch[k] === '' || patch[k] == null) delete l[k]; else l[k] = patch[k]; }); return Promise.resolve(); },
@@ -159,8 +170,10 @@ var DB = {
     S.reps.push(r); (S.logs[q.did] = S.logs[q.did] || []).push({ at: r.at, who: r.name, a: 'rep', t: q.sym });
     return Promise.resolve(r);
   },
-  photo: function (kind, id) { return S.photos[kind][id] ? Promise.resolve(S.photos[kind][id]) : DB.R ? DB.R.photo(kind, id) : Promise.resolve(null); },
-  setPhoto: function (kind, id, data) { S.photos[kind][id] = data; return DB.R ? DB.R.setPhoto(kind, id, data) : Promise.resolve(); },
+  /* 사진은 S.photos[종류][id] 에 배열로 둔다. photo = 대표(첫 장)만, photosAll = n장 전부 */
+  photo: function (kind, id) { var c = S.photos[kind][id]; return c && c.length ? Promise.resolve(c[0]) : DB.R ? DB.R.photo(kind, id) : Promise.resolve(null); },
+  photosAll: function (kind, id, n) { var c = S.photos[kind][id]; return c && c.length >= (n || 1) ? Promise.resolve(c) : DB.R ? DB.R.photosAll(kind, id, n || 1) : Promise.resolve(c || []); },
+  setPhoto: function (kind, id, data) { var a = (Array.isArray(data) ? data : [data]).slice(0, MAX_SHOTS); S.photos[kind][id] = a; return DB.R ? DB.R.setPhoto(kind, id, a) : Promise.resolve(); },
   /** 기기 카드를 열기 전에 이력을 받아 온다 */
   loadDev: function (id) { return DB.R ? DB.R.loadDev(id) : Promise.resolve(); },
   /** 라벨 사진 글자 읽기 → {mk, md, sn, yr} 또는 null(못 읽음·아직 연결 안 함) */
@@ -214,7 +227,18 @@ function loadPhotos(root) {
   root.querySelectorAll('img[data-ph]').forEach(function (im) {
     var p = im.dataset.ph.split(':'); DB.photo(p[0], p[1]).then(function (d) { if (d) im.src = d; else im.alt = '사진을 불러오지 못했어요'; });
   });
+  loadShots(root);
 }
+/** <div data-phs="dev:아이디:장수"> 에 사진 여러 장을 받아 넣는다 */
+function loadShots(root) {
+  root.querySelectorAll('[data-phs]').forEach(function (box) {
+    var p = box.dataset.phs.split(':');
+    DB.photosAll(p[0], p[1], Number(p[2]) || 1).then(function (a) {
+      box.innerHTML = a.length ? a.map(function (d, i) { return '<img class="shot-img" src="' + d + '" alt="사진 ' + (i + 1) + '">'; }).join('') : '<p class="hint">사진을 불러오지 못했어요</p>';
+    });
+  });
+}
+var MAX_SHOTS = 4;   // 기기 한 대에 붙이는 사진 장수(라벨·앞모습·뒷면 등)
 var BLANK = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
 
 var TABS_T = [['mine', '🏠 내 교실'], ['reqs', '📋 내 신청'], ['nb', '💼 노트북']];   // 선생님은 자기 실과 신청만 (2026-12-28 결정)
@@ -226,7 +250,9 @@ function render() {
   $('who').textContent = S.admin ? '👑 관리자 — 고치기·반영·신청 처리' : S.me ? S.me.name + ' 선생님' : '정보화기기';
   if (S.state !== 'ok') { nav.classList.add('hidden'); drawState(m); return; }
   if (S.isAdmin) DB.commit();   // 관리자가 고친 것을 서버에 쓴다(바뀐 것만)
-  var setup = !S.admin && (!S.me || S.editMe), tabs = S.admin ? TABS_A : TABS_T;
+  /* 학년도가 바뀌면 반·맡은 실도 바뀌므로 설정을 한 번 다시 확인받는다(예전 값은 채워 둔다) */
+  var newYear = !!(S.me && S.round && S.me.ry !== S.round.y);
+  var setup = !S.admin && (!S.me || S.editMe || newYear), tabs = S.admin ? TABS_A : TABS_T;
   if (!tabs.some(function (t) { return t[0] === S.tab; })) S.tab = tabs[0][0];
   var nA = Object.keys(S.subs).length + reqList(function (r) { return r.st === 'new'; }).length;
   var nT = reqList(function (r) { return isMine(r) && r.st === 'new'; }).length + S.reps.filter(function (r) { return isMine(r) && REP_OPEN.indexOf(r.st) >= 0; }).length;
@@ -392,25 +418,75 @@ var MAKERS = {
 function makersOf(t) { return MAKERS[t] || MAKERS.etc; }
 function subOf(devId) { var r = null; Object.keys(S.subs).forEach(function (k) { if (S.subs[k].dev === devId) r = S.subs[k]; }); return r; }
 /** 기기 확인·정보 적기. 전부 선택 사항: 제조사 칩, 연식 고르기, 나머지는 접어 둠. 사진은 붙이기만 해도 된다 */
+/** '○○와 같은 제품' 후보: 이 실에 있는 같은 종류 기기 가운데 제조사·모델을 아는 것(장부 값 + 아직 반영 안 된 제출).
+    같은 값끼리는 하나로 묶어 [{mk, md, yr, name(어느 기기 값인지), n(같은 값인 대수)}] */
+function sameCands(t, room, exceptId) {
+  var map = {}, put = function (v, name) {
+    if (!v || !(v.mk || v.md)) return;
+    var k = [v.mk || '', v.md || '', v.yr || ''].join('|');
+    if (map[k]) map[k].n++; else map[k] = { mk: v.mk || '', md: v.md || '', yr: v.yr || '', name: name, n: 1 };
+  };
+  var subBy = {}; Object.keys(S.subs).forEach(function (k) { var x = S.subs[k]; if (x.dev) subBy[x.dev] = x; });
+  roomDevs(room).forEach(function (x) {
+    if (x.t !== t || x.id === exceptId) return;
+    var sv = subBy[x.id] && subBy[x.id].v;   // 방금 제출한 값이 있으면 그것이 더 새롭다
+    put(sv && (sv.mk || sv.md) ? { mk: sv.mk || x.mk, md: sv.md || x.md, yr: sv.yr || x.yr } : x, devName(x) + (x.seat ? ' · ' + x.seat : ''));
+  });
+  Object.keys(S.subs).forEach(function (k) { var x = S.subs[k]; if (!x.dev && x.loc === room && x.t === t) put(x.v, TYPES[t].l + ' (새로 제출)'); });
+  return Object.keys(map).map(function (k) { return map[k]; });
+}
 function openShoot(id) {
-  var d = id ? S.devs[id] : { t: 'pc', loc: S.room }, isNew = !id, photo = '', busy = false;
+  var d = id ? S.devs[id] : { t: 'pc', loc: S.room }, isNew = !id, photos = [], busy = false;
   var md = openModal('<h3>' + (isNew ? '목록에 없는 기기' : esc(devName(d))) + '</h3><p class="hint">' + esc(S.room) + (d.seat ? ' · ' + esc(d.seat) : '') + ' — 아는 것만 골라 주세요. 몰라도 그대로 누르면 “여기 있어요” 확인이 돼요.</p>' +
-    '<div class="shot"><label class="shot-add" id="shotL"><input type="file" accept="image/*" capture="environment" id="shotF" hidden><b>📷</b>라벨 사진 찍기 <small>모델명·시리얼이 적힌 스티커 (선택)</small></label></div>' +
+    '<div class="shot" id="shotBox"></div>' +
     '<div id="shotForm"></div>');
-  var cur = { mk: d.mk || '', yr: d.yr || '', md: d.md || '', sn: d.sn || '' }, keepNow = function () {};
-  function form(read) {
+  var cur = { mk: d.mk || '', yr: d.yr || '', md: d.md || '', sn: d.sn || '' }, keepNow = function () {}, readOk = false, shotMsg = '';
+  /** 사진 칸: 찍은 사진(✕ 로 빼기) + 더 찍기 단추. 4장까지 */
+  function shots() {
+    var box = md.el.querySelector('#shotBox'), n = photos.length;
+    box.innerHTML = (n ? '<div class="shots edit">' + photos.map(function (p, i) { return '<div class="shot-t"><img src="' + p + '" alt="찍은 사진 ' + (i + 1) + '"><button type="button" class="shot-x" data-x="' + i + '" aria-label="사진 ' + (i + 1) + ' 빼기">✕</button></div>'; }).join('') + '</div>' : '') +
+      (busy ? '<div class="shot-busy"><div class="spin" aria-hidden="true"></div>' + esc(busy) + '</div>' :
+        n < MAX_SHOTS ? '<label class="shot-add' + (n ? ' sm' : '') + '"><input type="file" accept="image/*" capture="environment" id="shotF" hidden><b>📷</b>' + (n ? '사진 더 찍기 <small>' + n + ' / ' + MAX_SHOTS + '장 — 앞모습·뒷면·다른 스티커</small>' : '라벨 사진 찍기 <small>모델명·시리얼이 적힌 스티커 (선택, ' + MAX_SHOTS + '장까지)</small>') + '</label>' :
+        '<p class="hint">사진은 ' + MAX_SHOTS + '장까지 붙일 수 있어요.</p>') +
+      (shotMsg ? '<p class="hint">' + esc(shotMsg) + '</p>' : '');
+    box.querySelectorAll('[data-x]').forEach(function (b) { b.onclick = function () { photos.splice(Number(b.dataset.x), 1); shotMsg = ''; shots(); }; });
+    var f = box.querySelector('#shotF'); if (f) f.onchange = onShot;
+  }
+  function onShot(e) {
+    var file = e.target.files && e.target.files[0]; if (!file) return;
+    keepNow();   // 사진을 읽는 동안 다시 그리므로, 그 전에 고른 값을 챙겨 둔다
+    var touched = { yr: String(cur.yr) !== String(d.yr || '') };
+    /* 글자 읽기(Gemini)는 모델명이나 시리얼을 아직 모를 때만 부른다 — 둘 다 있으면 더 찍는 사진은 붙이기만(시간·사용량 아끼기) */
+    var needRead = window.FB && window.FB.aiOn && !(String(cur.md).trim() && String(cur.sn).trim());
+    busy = needRead ? '사진 속 글자를 읽는 중…' : '사진을 준비하는 중…'; shotMsg = ''; shots();
+    shrinkPhoto(file).then(function (data) {
+      if (!data) { busy = false; shotMsg = '사진을 쓰지 못했어요. 아래에서 직접 골라 주세요.'; shots(); return; }
+      photos.push(data);
+      return (needRead ? DB.readLabel(data, isNew ? { t: cur.t || 'pc' } : d).then(null, function () { return null; }) : Promise.resolve(null)).then(function (v) {
+        busy = false;
+        shotMsg = v ? '' : needRead ? '글자를 읽지 못했어요. 사진은 붙였으니 아는 것만 골라 주세요.' : photos.length > 1 ? '' : '사진을 붙였어요. 정보담당이 사진을 보고 채울 수 있어요.';
+        shots(); keepNow();
+        /* 방금 손으로 고른 값은 그대로 두고, 빈칸이거나 조사 때 값 그대로인 칸만 라벨 값으로 채운다 */
+        if (v) { ['mk', 'md', 'sn', 'yr'].forEach(function (k) { if (v[k] && (!String(cur[k]).trim() || (k === 'yr' && !touched.yr))) cur[k] = v[k]; }); readOk = true; form(); }
+      });
+    }, function () { busy = false; shotMsg = '사진을 쓰지 못했어요.'; shots(); });
+  }
+  function form() {
     var f = md.el.querySelector('#shotForm'), t = isNew ? (cur.t || 'pc') : d.t, makers = makersOf(t), custom = cur.mk && makers.indexOf(cur.mk) < 0;
     var Y = new Date().getFullYear(), years = ''; for (var y = Y; y >= 2008; y--) years += '<option value="' + y + '"' + (Number(cur.yr) === y ? ' selected' : '') + '>' + y + '년</option>';
-    f.innerHTML = (read ? '<div class="note good">사진에서 읽은 값이에요. 틀린 곳만 고쳐 주세요.</div>' : '') +
+    var cands = sameCands(t, S.room, id);
+    f.innerHTML = (cur.same ? '<div class="note good">「' + esc(cur.same) + '」와 같은 값으로 채웠어요. 사진 없이 그대로 제출해도 돼요.</div>' : readOk ? '<div class="note good">사진에서 읽은 값이에요. 틀린 곳만 고쳐 주세요.</div>' : '') +
       (isNew ? '<div class="fld"><label for="fT">종류</label><select id="fT">' + TYPE_ORDER.map(function (k) { return '<option value="' + k + '"' + (k === t ? ' selected' : '') + '>' + TYPES[k].l + '</option>'; }).join('') + '</select></div>' : '') +
+      (cands.length ? '<div class="fld same"><label for="fSame">📋 같은 제품이 이 실에 있으면 고르기 <small class="muted">사진을 안 찍어도 돼요</small></label><select id="fSame"><option value="">— 고르지 않음 —</option>' +
+        cands.map(function (c, i) { return '<option value="' + i + '"' + (cur.sameI === i ? ' selected' : '') + '>' + esc([c.mk, c.md].filter(Boolean).join(' ') + (c.yr ? ' · ' + c.yr + '년' : '') + ' — ' + c.name + (c.n > 1 ? ' 외 ' + (c.n - 1) + '대' : '') + '와 동일') + '</option>'; }).join('') + '</select></div>' : '') +
       '<div class="fld"><span class="lbl">제조사 <small>(선택)</small></span><div class="chips sm" id="fMk" role="group" aria-label="제조사">' +
         makers.map(function (m) { return '<button type="button" class="chip' + (cur.mk === m ? ' on' : '') + '" data-mk="' + esc(m) + '" aria-pressed="' + (cur.mk === m) + '">' + esc(m) + '</button>'; }).join('') +
         '<button type="button" class="chip add' + (custom ? ' on' : '') + '" data-mk="*" aria-pressed="' + !!custom + '">직접 적기</button></div>' +
         '<input id="fMkX" maxlength="30" placeholder="제조사 이름" aria-label="제조사 직접 적기" class="' + (custom ? '' : 'hidden') + '" value="' + esc(custom ? cur.mk : '') + '"></div>' +
       '<div class="fld"><label for="fYr">연식 <small class="muted">(선택) 라벨의 제조연도</small></label><select id="fYr"><option value="">모르겠어요</option>' + years + '</select></div>' +
-      '<details class="more"' + (read || cur.md || cur.sn ? ' open' : '') + '><summary>모델명·시리얼·메모도 적기 (선택)</summary>' +
+      '<details class="more"' + (readOk || cur.md || cur.sn ? ' open' : '') + '><summary>모델명·시리얼·메모도 적기 (선택)</summary>' +
         '<div class="f2"><div class="fld"><label for="fMd">모델명</label><input id="fMd" maxlength="40" value="' + esc(cur.md) + '"></div>' +
-        '<div class="fld"><label for="fSn">시리얼(S/N)</label><input id="fSn" maxlength="40" autocapitalize="characters" value="' + esc(cur.sn) + '"></div></div>' +
+        '<div class="fld"><label for="fSn">시리얼(S/N)' + (cur.same ? ' <small class="muted">기기마다 달라요</small>' : '') + '</label><input id="fSn" maxlength="40" autocapitalize="characters" value="' + esc(cur.sn) + '"></div></div>' +
         '<div class="fld"><label for="fMemo">메모</label><input id="fMemo" maxlength="100" placeholder="예: 교탁 아래, 라벨이 지워짐" value="' + esc(cur.memo || '') + '"></div></details>' +
       '<div class="row end"><button type="button" class="btn main big" id="shotOk">' + (S.admin ? '장부에 넣기' : '제출하기') + '</button></div>';
     var g = function (i) { var e = md.el.querySelector('#' + i); return e ? e.value.trim() : ''; };
@@ -419,49 +495,42 @@ function openShoot(id) {
       b.onclick = function () {   // 다시 누르면 고른 것을 푼다(선택 사항이라)
         keep();
         if (b.dataset.mk === '*') { cur.mk = custom ? '' : ' '; } else cur.mk = cur.mk === b.dataset.mk ? '' : b.dataset.mk;
-        form(read); if (b.dataset.mk === '*' && cur.mk) md.el.querySelector('#fMkX').focus();
+        form(); if (b.dataset.mk === '*' && cur.mk) md.el.querySelector('#fMkX').focus();
       };
     });
-    if (isNew) f.querySelector('#fT').onchange = function () { keep(); cur.t = this.value; if (makersOf(cur.t).indexOf(cur.mk) < 0) cur.mk = ''; form(read); };
+    if (isNew) f.querySelector('#fT').onchange = function () { keep(); cur.t = this.value; if (makersOf(cur.t).indexOf(cur.mk) < 0) cur.mk = ''; cur.same = ''; cur.sameI = null; form(); };
+    /* 같은 제품 고르기: 제조사·모델·연식만 따라 넣는다. 시리얼은 기기마다 다르므로 건드리지 않는다 */
+    if (cands.length) f.querySelector('#fSame').onchange = function () {
+      keep();
+      var c = this.value === '' ? null : cands[Number(this.value)];
+      if (c) { cur.mk = c.mk; cur.md = c.md; cur.yr = c.yr || cur.yr; cur.same = c.name; cur.sameI = Number(this.value); }
+      else { cur.same = ''; cur.sameI = null; }
+      form();
+    };
     f.querySelector('#shotOk').onclick = function () {
       if (busy) { toast('사진을 줄이는 중이에요. 잠시만요'); return; }
       keep();
-      var val = {}, tt = isNew ? g('fT') : d.t, p, btn = this;
+      var val = {}, tt = isNew ? g('fT') : d.t, p, btn = this, n = photos.length;
       if (cur.mk.trim()) val.mk = cur.mk.trim().slice(0, 30); if (cur.md) val.md = cur.md.slice(0, 40); if (cur.sn) val.sn = cur.sn.slice(0, 40);
       if (cur.yr) val.yr = Number(cur.yr); if (cur.memo) val.memo = cur.memo.slice(0, 100);
+      else if (cur.same) val.memo = ('「' + cur.same + '」와 같은 제품').slice(0, 100);   // 정보담당이 어떤 기기 값을 따랐는지 알 수 있게
       /* 전부 선택 사항: 아무것도 안 골라도 '이 자리에 있어요' 확인으로 받는다(재물조사에는 그것만으로도 쓸모가 있다) */
       btn.disabled = true;
       if (S.admin) {
-        var patch = Object.assign({ st: 'ok' }, val); if (photo) patch.ph = true;
-        p = (isNew ? DB.addDev(Object.assign({ t: tt, loc: S.room, seat: '' }, patch)) : DB.saveDev(id, patch, 'ok', photo ? '라벨 촬영으로 확인' : '직접 보고 확인').then(function () { return id; }))
-          .then(function (did) { return photo ? DB.setPhoto('dev', did, photo) : null; });
+        var patch = Object.assign({ st: 'ok' }, val);
+        if (n) { patch.ph = true; if (n > 1) patch.pn = n; else if (!isNew) patch.pn = ''; }   // 한 장으로 바꾸면 예전 장수는 지운다
+        p = (isNew ? DB.addDev(Object.assign({ t: tt, loc: S.room, seat: '' }, patch)) : DB.saveDev(id, patch, 'ok', n ? '촬영으로 확인' : cur.same ? '같은 제품 값으로 확인' : '직접 보고 확인').then(function () { return id; }))
+          .then(function (did) { return n ? DB.setPhoto('dev', did, photos) : null; });
       } else {
         var one = mySeats(S.room), seat = isNew && one.length === 1 && seatsOf(S.room).some(function (x) { return x.k === one[0] && x.n === 1; }) ? one[0] : '';
         var s = { loc: S.room, t: tt, v: val, who: meLabel() }; if (id) s.dev = id; if (seat) s.seat = seat;
-        p = DB.addSub(s, photo);
+        p = DB.addSub(s, photos);
       }
       p.then(function () { md.close(); toast(S.admin ? '장부에 넣었어요 ✅' : '제출했어요. 고맙습니다 🙏'); render(); },
         function (e) { btn.disabled = false; toast('저장하지 못했어요. ' + errWhy(e), 4500); });
     };
   }
-  form(false);
-  md.el.querySelector('#shotF').onchange = function (e) {
-    var file = e.target.files && e.target.files[0]; if (!file) return;
-    keepNow();   // 사진을 읽는 동안 다시 그리므로, 그 전에 고른 값을 챙겨 둔다
-    var touched = { yr: String(cur.yr) !== String(d.yr || '') };
-    var box = md.el.querySelector('.shot'); box.innerHTML = '<div class="shot-busy"><div class="spin" aria-hidden="true"></div>' + (window.FB && window.FB.aiOn ? '사진 속 글자를 읽는 중…' : '사진을 준비하는 중…') + '</div>'; busy = true;
-    shrinkPhoto(file).then(function (data) {
-      if (!data) { busy = false; box.innerHTML = '<div class="note warn">사진을 쓰지 못했어요. 아래에서 직접 골라 주세요.</div>'; return; }
-      photo = data;
-      return DB.readLabel(data, isNew ? { t: cur.t || 'pc' } : d).then(null, function () { return null; }).then(function (v) {
-        busy = false; box.innerHTML = '<img class="shot-img" src="' + data + '" alt="찍은 라벨 사진">' + (v ? '' : '<p class="hint">' + (window.FB && window.FB.aiOn ? '글자를 읽지 못했어요. 사진은 붙였으니 아는 것만 골라 주세요.' : '사진을 붙였어요. 정보담당이 사진을 보고 채울 수 있어요.') + '</p>');
-        keepNow();
-        /* 방금 손으로 고른 값은 그대로 두고, 빈칸이거나 조사 때 값 그대로인 칸만 라벨 값으로 채운다 */
-        if (v) ['mk', 'md', 'sn', 'yr'].forEach(function (k) { if (v[k] && (!String(cur[k]).trim() || (k === 'yr' && !touched.yr))) cur[k] = v[k]; });
-        form(!!v);
-      });
-    });
-  };
+  shots(); form();
 }
 
 /* ────────────── 기기 카드 ────────────── */
@@ -484,7 +553,7 @@ function showDev(id) {
         (L.y ? '<small>내용연수 ' + L.y + '년' + (LT.ok ? '' : ' — 현행 고시 확인 전') + (L.k === 'exact' ? ' · 취득일 ' + esc(d.acq) + ' 기준' : '') + '</small>' : '') +
         (L.k === 'est' ? '<small>취득일을 넣으면 날짜까지 정확해져요.</small>' : '') +
         (lim != null ? '<small>지금 수리한계 금액 약 ' + lim.toLocaleString() + '원 — 수리비가 이보다 크면 불용 검토</small>' : '') + '</div>' +
-      (d.ph ? '<h4>라벨 사진</h4><img class="shot-img" src="' + BLANK + '" data-ph="dev:' + id + '" alt="라벨 사진">' : '') +
+      (d.ph ? '<h4>사진' + (d.pn > 1 ? ' ' + d.pn + '장' : '') + '</h4>' + (d.pn > 1 ? '<div class="shots" data-phs="dev:' + id + ':' + d.pn + '"><div class="spin" aria-hidden="true"></div></div>' : '<img class="shot-img" src="' + BLANK + '" data-ph="dev:' + id + '" alt="라벨 사진">') : '') +
     '</div><div>' +
       '<h4>수리 기록</h4>' +
       (reps.length ? '<ul class="tl">' + reps.map(function (r) { var st = REPST[r.st] || REPST['new']; return '<li class="a-' + (st[1] === 'ok' ? 'done' : 'prog') + '"><div class="tl-h"><b>#' + r.no + ' ' + st[0] + '</b><small>' + fmtFull(r.at) + (r.name ? ' · ' + esc(r.name) : '') + '</small></div><div class="tl-t">' + esc([r.sym, r.txt].filter(Boolean).join(' — ') + (r.res ? ' → ' + r.res : '')) + '</div></li>'; }).join('') + '</ul>' : '') +
@@ -630,7 +699,7 @@ function roomLabel(room) { var p = mySeats(room); return room + (p.length ? ' ·
 function drawSetup(m) {
   var D = S.draft || (S.draft = S.me ? { name: S.me.name, cls: S.me.cls || '', rooms: (S.me.rooms || []).filter(function (r) { return r !== S.me.cls; }), seats: JSON.parse(JSON.stringify(S.me.seats || {})) } : { name: '', cls: null, rooms: [], seats: {} });
   var cls = S.places.filter(function (p) { return p.g === '학급'; }), etc = S.places.filter(function (p) { return p.g !== '학급'; });
-  m.innerHTML = '<section class="card setup"><h2 class="h2">' + (S.me ? '내 정보 바꾸기' : '처음 한 번만 알려 주세요') + '</h2>' +
+  m.innerHTML = '<section class="card setup"><h2 class="h2">' + (S.me && S.round && S.me.ry !== S.round.y ? '🗓️ ' + S.round.y + '학년도예요. 우리 반·맡은 실을 다시 확인해 주세요' : S.me ? '내 정보 바꾸기' : '처음 한 번만 알려 주세요') + '</h2>' +
     '<div class="fld"><label for="meName"><em class="stp">1</em> 성함</label><input id="meName" maxlength="20" placeholder="예: 홍길동" autocomplete="name" value="' + esc(D.name) + '"></div>' +
     '<div class="fld"><span class="lbl"><em class="stp">2</em> 우리 반 <small>하나만</small></span><div class="chips" role="group" aria-label="우리 반">' +
       cls.map(function (p) { return '<button type="button" class="chip" data-cls="' + esc(p.n) + '" aria-pressed="' + (D.cls === p.n) + '">' + esc(p.n) + '</button>'; }).join('') +
@@ -644,7 +713,7 @@ function drawSetup(m) {
           ss.map(function (x) { return '<button type="button" class="chip" data-seat="' + esc(x.k) + '" data-in="' + esc(rm) + '" aria-pressed="' + (pk.indexOf(x.k) >= 0) + '">' + esc(x.k) + (x.n > 1 ? ' ' + x.n + '자리' : '') + '</button>'; }).join('') +
           '<button type="button" class="chip add" data-seat="" data-in="' + esc(rm) + '" aria-pressed="' + (!pk.length) + '">실 전체</button></div></div>';
       }).join('') + '</div>' +
-    '<div class="row end">' + (S.me ? '<button type="button" class="btn ghost" id="meNo">취소</button>' : '') + '<button type="button" class="btn main big" id="meOk">' + (S.me ? '저장' : '시작하기') + '</button></div></section>';
+    '<div class="row end">' + (S.me && !(S.round && S.me.ry !== S.round.y) ? '<button type="button" class="btn ghost" id="meNo">취소</button>' : '') + '<button type="button" class="btn main big" id="meOk">' + (S.me ? '저장' : '시작하기') + '</button></div></section>';
   var nm = $('meName'); nm.oninput = function () { D.name = nm.value; };
   m.querySelectorAll('[data-cls]').forEach(function (b) { b.onclick = function () { D.cls = b.dataset.cls; render(); }; });
   m.querySelectorAll('[data-rm]').forEach(function (b) { b.onclick = function () { var i = D.rooms.indexOf(b.dataset.rm); if (i >= 0) { D.rooms.splice(i, 1); delete D.seats[b.dataset.rm]; } else D.rooms.push(b.dataset.rm);
@@ -666,7 +735,7 @@ function drawSetup(m) {
     if (!name) { toast('성함을 적어 주세요'); nm.focus(); return; }
     if (!rooms.length) { toast('우리 반이나 맡은 실을 하나는 골라 주세요'); return; }
     var seats = {}; rooms.forEach(function (r) { if (D.seats[r] && D.seats[r].length) seats[r] = D.seats[r].slice(); });
-    S.me = { name: name.slice(0, 20), cls: D.cls || '', rooms: rooms, seats: seats }; store('lg_me', S.me); store('rp_name', S.me.name); S.draft = null; S.editMe = false; S.tab = 'mine'; render(); window.scrollTo(0, 0);
+    S.me = { name: name.slice(0, 20), cls: D.cls || '', rooms: rooms, seats: seats }; if (S.round) S.me.ry = S.round.y; store('lg_me', S.me); store('rp_name', S.me.name); S.draft = null; S.editMe = false; S.tab = 'mine'; render(); window.scrollTo(0, 0);
   };
 }
 
@@ -674,12 +743,13 @@ function drawSetup(m) {
 function mineRow(d) {
   var T = TYPES[d.t], sb = subOf(d.id), rep = repOpenFor(d.id).length;
   return '<div class="dv shoot"><button type="button" class="dv-open" data-dev="' + d.id + '"><span class="dv-i" aria-hidden="true">' + T.i + '</span><span class="dv-m"><b>' + esc(devName(d)) + '</b><small>' + esc([d.seat, d.yr ? d.yr + '년식' : ''].filter(Boolean).join(' · ') || '정보 없음') + '</small></span></button>' +
-    '<span class="dv-r">' + (sb ? '<span class="dp dp-sub">확인 대기</span>' : d.st === 'unk' ? '<button type="button" class="btn sm main" data-shoot="' + d.id + '">✅ 확인</button>' : '<span class="dp dp-ok">확인됨</span>') +
+    '<span class="dv-r">' + (!sb && d.st === 'unk' && S.round ? '<span class="dp dp-unk">작년 정보</span>' : '') + (sb ? '<span class="dp dp-sub">확인 대기</span>' : d.st === 'unk' ? '<button type="button" class="btn sm main" data-shoot="' + d.id + '">' + (S.round ? '✅ 올해도 있어요' : '✅ 확인') + '</button>' : '<span class="dp dp-ok">확인됨</span>') +
     (rep ? '<span class="dp dp-rep">수리 신청함</span>' : '<button type="button" class="btn sm" data-rep="' + d.id + '">🔧 수리</button>') +
     ((d.t === 'print' || d.t === 'copier') ? '<button type="button" class="btn sm" data-toner="' + d.id + '">토너</button>' : '') + '</span></div>';
 }
 function drawMine(m) {
   var h = '<section class="card me"><div class="bar-row"><div><b>' + esc(S.me.name) + '</b> 선생님<div class="chips sm me-rooms">' + S.me.rooms.map(function (r) { return '<span class="tag">' + esc(roomLabel(r)) + '</span>'; }).join('') + '</div></div><button type="button" class="btn sm ghost" id="meEdit">바꾸기</button></div></section>';
+  if (S.round) h += '<div class="note"><b>🗓️ ' + S.round.y + '학년도 기기 조사</b><br>작년 기기가 올해도 그 자리에 있으면 <b>✅ 올해도 있어요</b>, 새로 온 기기는 <b>➕ 기기 추가</b>로 사진을 찍어 넣어 주세요. 없어진 기기는 그대로 두면 정보담당이 확인해요.</div>';
   S.me.rooms.forEach(function (rm) {
     /* 자리를 골랐으면: 내 자리 기기 + 자리 없이 함께 쓰는 기기(TV·공용 프린터)만. 다른 사람 자리는 접어 둔다 */
     var allD = roomDevs(rm), pk = mySeats(rm);
@@ -687,9 +757,9 @@ function drawMine(m) {
     var shared = pk.length ? allD.filter(function (d) { return !d.seat; }) : [], ds = mine.concat(shared), other = allD.length - ds.length;
     var c = ds.filter(function (d) { return d.st !== 'unk'; }).length, pc = ds.length ? Math.round(c / ds.length * 100) : 0;
     h += '<section class="card"><h2 class="h2">' + esc(roomLabel(rm)) + ' <small>' + ds.length + '대 · 확인 ' + c + ' / ' + ds.length + '</small></h2><div class="bar"><u style="width:' + pc + '%"></u></div>' +
-      (mine.length ? '<div class="dvs mine">' + mine.map(mineRow).join('') + '</div>' : pk.length ? '<p class="muted">이 자리로 등록된 기기가 없어요</p>' : '<div class="empty"><b>📦</b>등록된 기기가 없어요</div>') +
+      (mine.length ? '<div class="dvs mine">' + mine.map(mineRow).join('') + '</div>' : pk.length ? '<p class="muted">이 자리로 등록된 기기가 없어요. 아래 ➕ 기기 추가로 넣어 주세요.</p>' : '<div class="empty"><b>📦</b>등록된 기기가 없어요. 아래 ➕ 기기 추가로 넣어 주세요.</div>') +
       (shared.length ? '<h4 class="h4">함께 쓰는 기기</h4><div class="dvs mine">' + shared.map(mineRow).join('') + '</div>' : '') +
-      '<div class="row end">' + (other ? '<button type="button" class="btn ghost sm" data-other="' + esc(rm) + '">다른 자리 기기 ' + other + '대 보기</button>' : '') + '<button type="button" class="btn ghost sm" data-new="' + esc(rm) + '">＋ 목록에 없는 기기</button></div></section>';
+      '<div class="row end">' + (other ? '<button type="button" class="btn ghost sm" data-other="' + esc(rm) + '">다른 자리 기기 ' + other + '대 보기</button>' : '') + '<button type="button" class="btn sm" data-new="' + esc(rm) + '">➕ 기기 추가 <small>(사진 찍어서)</small></button></div></section>';
   });
   m.innerHTML = h;
   $('meEdit').onclick = function () { S.editMe = true; S.draft = null; render(); };
@@ -792,9 +862,12 @@ function drawAdmin(m) {
       var d = s.dev ? S.devs[s.dev] : null, v = s.v || {}, T = TYPES[s.t] || TYPES.etc;
       return '<div class="sub">' + (s.ph ? '<img src="' + BLANK + '" data-ph="sub:' + s.id + '" alt="제출한 라벨 사진">' : '<div class="sub-noph">사진 없음</div>') + '<div class="sub-m"><b>' + esc(s.loc) + ' · ' + esc(d ? devName(d) : T.l + ' (새 기기)') + '</b>' +
         '<small>' + esc([v.mk, v.md].filter(Boolean).join(' ') || '제조사·모델 안 적음') + (v.sn ? ' · S/N ' + esc(v.sn) : '') + (v.yr ? ' · ' + v.yr + '년식' : '') + '</small>' + (v.memo ? '<small>메모: ' + esc(v.memo) + '</small>' : '') +
-        '<small class="muted">' + esc(s.who) + ' · ' + fmtFull(s.at) + '</small><div class="row"><button type="button" class="btn sm main" data-ok="' + s.id + '">장부에 반영</button><button type="button" class="btn sm ghost" data-no="' + s.id + '">돌려보내기</button></div></div></div>';
+        '<small class="muted">' + esc(s.who) + ' · ' + fmtFull(s.at) + '</small><div class="row">' + (s.pn > 1 ? '<button type="button" class="btn sm" data-shots="' + s.id + '">📷 사진 ' + s.pn + '장 보기</button>' : '') + '<button type="button" class="btn sm main" data-ok="' + s.id + '">장부에 반영</button><button type="button" class="btn sm ghost" data-no="' + s.id + '">돌려보내기</button></div></div></div>';
     }).join('') + '</div>' : '<div class="empty"><b>📭</b>기다리는 제출이 없어요</div>') + '</section>' +
     drawPlacesCard() +
+    '<section class="card"><h2 class="h2">🗓️ 학년도 조사</h2><p class="hint">' + (S.round ? '지금은 <b>' + S.round.y + '학년도</b> 조사 중이에요 (' + fmtFull(S.round.at) + ' 시작). ' : '아직 학년도 조사를 시작한 적이 없어요(처음 조사 자료를 확인하는 중). ') +
+      '새 학년도 조사를 시작하면 기기 정보(위치·모델·사진·이력)는 그대로 두고 <b>확인됨 → 미확인</b>으로만 돌려요. 선생님은 우리 반·맡은 실을 다시 고르고, 작년 기기는 ✅ 올해도 있어요, 새 기기는 ➕ 기기 추가로 넣어요. 시작할 때 지금 장부를 CSV로 한 번 내려받아 둬요.</p>' +
+      '<div class="row end"><button type="button" class="btn" id="roundGo">새 학년도 조사 시작</button></div></section>' +
     '<section class="card"><h2 class="h2">내용연수 표</h2><p class="hint">조달청 고시 「내용연수」 별표 1의 숫자예요. 고시가 바뀌면 여기만 고치면 돼요. <i class="tag">확인 전</i>은 품목 분류에 따라 달라질 수 있는 종류, 0은 아직 안 넣은 종류예요.</p><div class="lifes">' +
       TYPE_ORDER.map(function (t) { var L = S.life[t] || { y: 0 }; return '<label class="lf"><span>' + TYPES[t].i + ' ' + TYPES[t].l + (L.ok ? '' : ' <i class="tag">확인 전</i>') + '</span><input type="number" inputmode="numeric" min="0" max="30" data-life="' + t + '" value="' + (L.y || 0) + '" aria-label="' + TYPES[t].l + ' 내용연수"><em>년</em></label>'; }).join('') + '</div>' +
       '<details class="more"><summary>근거 보기</summary><ul class="life-src">' + TYPE_ORDER.filter(function (t) { return (S.life[t] || {}).src; }).map(function (t) { var L = S.life[t], n = (DEF_LIFE[t] || {}).note; return '<li><b>' + TYPES[t].l + '</b> ' + esc(L.src) + (n ? '<br><span class="muted">' + esc(n) + '</span>' : '') + '</li>'; }).join('') + '</ul><p class="hint">불용 결정 전에는 K-에듀파인 물품대장의 내용연수와 현행 조달청 고시를 꼭 다시 확인해 주세요. 지나도 쓸 수 있으면 계속 쓰는 것이 원칙이에요.</p></details>' +
@@ -807,12 +880,16 @@ function drawAdmin(m) {
     b.onclick = function () {
       var s = S.subs[b.dataset.ok], patch = Object.assign({ st: 'ok' }, s.v || {});   // 적은 것만 반영, 빈칸은 원래 값 그대로
       b.disabled = true;
-      (s.ph ? DB.photo('sub', s.id) : Promise.resolve(null)).then(function (ph) {
-        if (ph) patch.ph = true;
+      (s.ph ? DB.photosAll('sub', s.id, s.pn || 1) : Promise.resolve([])).then(function (ph) {
+        ph = ph && ph.length ? ph : null;
+        if (ph) { patch.ph = true; patch.pn = ph.length > 1 ? ph.length : ''; }   // 새 사진이 오면 예전 장수는 지운다
         var p = s.dev && S.devs[s.dev] ? DB.saveDev(s.dev, patch, 'ok', s.who + ' 선생님 제출을 반영').then(function () { return s.dev; }) : DB.addDev(Object.assign({ t: s.t, loc: s.loc, seat: s.seat || '' }, patch));
         return p.then(function (did) { return ph ? DB.setPhoto('dev', did, ph) : null; });
       }).then(function () { return DB.dropSub(s.id); }).then(function () { toast('장부에 반영했어요 ✅'); render(); }, function (e) { b.disabled = false; toast('반영하지 못했어요. ' + errWhy(e), 4500); });
     };
+  });
+  m.querySelectorAll('[data-shots]').forEach(function (b) {
+    b.onclick = function () { var s = S.subs[b.dataset.shots]; if (!s) return; var md = openModal('<h3>제출한 사진 ' + s.pn + '장</h3><div class="shots" data-phs="sub:' + s.id + ':' + s.pn + '"><div class="spin" aria-hidden="true"></div></div>'); loadShots(md.el); };
   });
   m.querySelectorAll('[data-no]').forEach(function (b) { b.onclick = function () { ask('돌려보낼까요?', '제출 내용을 지워요. 그 기기는 다시 확인할 수 있어요.', { ok: '돌려보내기', danger: true }).then(function (v) { if (v) DB.dropSub(b.dataset.no).then(render); }); }; });
   $('lifeOk').onclick = function () { m.querySelectorAll('[data-life]').forEach(function (i) { var y = Math.max(0, Math.min(30, Math.round(Number(i.value) || 0))), L = S.life[i.dataset.life] || (S.life[i.dataset.life] = { y: 0, ok: false }); if (L.y !== y) { L.y = y; L.ok = false; } }); document.activeElement.blur(); toast('표를 저장했어요. 현황에 바로 반영돼요'); render(); };
@@ -827,6 +904,17 @@ function drawAdmin(m) {
     downloadText(name, '\ufeff' + txt, 'text/csv;charset=utf-8'); toast(rows.length + '줄을 내려받았어요');
   }
   var sorted = all().sort(function (a, b) { return natCmp(a.loc || 'ㅎ', b.loc || 'ㅎ') || TYPE_ORDER.indexOf(a.t) - TYPE_ORDER.indexOf(b.t); });
+  $('roundGo').onclick = function () {
+    var now = new Date(), def = S.round ? S.round.y + 1 : now.getFullYear() + (now.getMonth() >= 9 ? 1 : 0), nOk = all().filter(function (d) { return d.st === 'ok'; }).length;
+    ask('새 학년도 조사를 시작할까요?', '몇 학년도인지 숫자로 적어 주세요. 확인됨 ' + nOk + '대가 미확인으로 돌아가요. 기기 정보는 지워지지 않지만 되돌리는 단추는 없어요.', { input: '예: ' + def, need: true, max: 4, ok: '조사 시작', danger: true }).then(function (v) {
+      if (!v) return;
+      var y = Math.round(Number(String(v).trim()));
+      if (!(y >= 2024 && y <= 2100)) { toast('학년도를 4자리 숫자로 적어 주세요'); return; }
+      if (S.round && y <= S.round.y) { toast('지금(' + S.round.y + ')보다 뒤 학년도여야 해요'); return; }
+      csv(sorted, '기기장부_' + (S.round ? S.round.y + '학년도_마감' : '조사전') + '_' + ymd(new Date()) + '.csv');   // 돌리기 전 모습을 남긴다
+      DB.startRound(y).then(function (n) { toast(y + '학년도 조사를 시작했어요. ' + n + '대를 다시 확인해요'); render(); }, function (e) { toast('시작하지 못했어요. ' + errWhy(e), 4500); });
+    });
+  };
   $('csvAll').onclick = function () { csv(sorted, '기기장부_' + ymd(new Date()) + '.csv'); };
   $('csvLife').onclick = function () { csv(sorted.filter(function (d) { var s = lifeOf(d, S.life).s; return alive(d) && (s === 'over' || s === 'soon'); }), '내용연수_' + ymd(new Date()) + '.csv'); };
 }

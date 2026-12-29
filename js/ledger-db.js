@@ -10,7 +10,7 @@
  *   ldg/apv              관리자만 읽음 {ap:{실 이름:AP 번호}, pv:{기기 id:프라이버시아이}}
  *   ldg/loans/{id}       노트북 대여  {who, mk?, from?, to?, dev?, memo?, by?, at}
  *   ldg/subs/{id}        선생님 제출  {dev?, loc, t, seat?, v:{mk,md,sn,yr,memo}, ph?, who, by, at}  → 관리자가 반영하면 지운다
- *   ldg/sph/{id}         제출 사진    {d, at}
+ *   ldg/sph/{id}         제출 사진    {d, at}            첫 장. 둘째 장부터는 ldg/sphx/{id}/p1~p3 (기기 사진도 dph + dphx 로 같은 모양)
  *   ldg/ureqs/{id}       토너·대여 신청 {k:'toner'|'loan', dev?, loc?, t, txt?, qty?, md?, from?, to?, nbm?, who, by, at, st, res?}
  *   reqs/{id}.did        수리요청에 붙는 기기 번호(수리 신청은 기존 수리요청 앱에 그대로 접수한다)
  *   라벨 사진 글자 읽기는 FB.ai(Gemini, fb.js) — config.js 의 APP_CHECK_KEY 가 있을 때만
@@ -65,6 +65,7 @@
       var a = []; if (v) (Array.isArray(v) ? v : Object.keys(v).map(function (k) { return v[k]; })).forEach(function (p) { if (p && p.n) a.push({ n: p.n, g: p.g || '특별실', seats: p.seats ? (Array.isArray(p.seats) ? p.seats : Object.keys(p.seats).map(function (k) { return p.seats[k]; })).filter(Boolean) : [] }); });
       S.places = a.sort(function (x, y) { return natCmp(x.n, y.n); }); SNAP.places = canon(placesOut()); got.places = 1; ready();
     }, denied);
+    FB.on('ldg/round', function (v) { S.round = v && v.y ? { y: Number(v.y), at: Number(v.at) || 0 } : null; if (started) render(); }, function () {});   // 예전 규칙이면 못 읽는다 → 학년도 조사 없이 그대로 쓴다
     FB.on('ldg/life', function (v) {
       var L = JSON.parse(JSON.stringify(DEF_LIFE)); v = v || {};
       Object.keys(v).forEach(function (t) { if (L[t] && v[t]) { L[t].y = Number(v[t].y) || 0; L[t].ok = !!v[t].ok; if (v[t].src) L[t].src = v[t].src; } });
@@ -93,11 +94,20 @@
   var R = {
     newId: function (kind) { return FB.key('ldg/' + kind); },
     log: function (id, e) { FB.set('ldg/dlogs/' + id + '/' + FB.key('ldg/dlogs/' + id), e).then(null, function (x) { console.warn('[ledger] 이력', x); }); },
-    addSub: function (s, photo) {
+    addSub: function (s, photos) {
       var up = {}; up['subs/' + s.id] = strip(s);
-      if (photo) up['sph/' + s.id] = { d: photo, at: s.at };
+      /* 첫 장은 예전 자리(sph), 둘째 장부터는 sphx/{id}/p1~p3 — 목록에서는 첫 장만 받으면 되게 */
+      photos.forEach(function (p, i) { up[i ? 'sphx/' + s.id + '/p' + i : 'sph/' + s.id] = { d: p, at: s.at }; });
       if (s.dev) up['dlogs/' + s.dev + '/' + FB.key('ldg/dlogs/' + s.dev)] = { at: s.at, who: String(s.who).slice(0, 30), a: 'sub' };
-      return FB.update('ldg', up).then(null, function (e) { delete S.subs[s.id]; delete S.photos.sub[s.id]; throw e; });
+      return FB.update('ldg', up).then(null, function (e) {
+        /* 새 규칙(사진 여러 장)이 아직 게시 전이면 덧붙인 사진 때문에 통째로 거절된다 → 첫 장만으로 한 번 더 보낸다(제출 자체는 살린다) */
+        if (photos.length > 1) {
+          var one = {}; delete s.pn; S.photos.sub[s.id] = [photos[0]];
+          Object.keys(up).forEach(function (k) { if (k.indexOf('sphx/') !== 0) one[k] = k === 'subs/' + s.id ? strip(s) : up[k]; });
+          return FB.update('ldg', one).then(function () { toast('사진은 첫 장만 올라갔어요(규칙 게시 전)', 4000); }, function (e2) { delete S.subs[s.id]; delete S.photos.sub[s.id]; throw e2; });
+        }
+        delete S.subs[s.id]; delete S.photos.sub[s.id]; throw e;
+      });
     },
     addReq: function (r) { return FB.set('ldg/ureqs/' + r.id, strip(r)).then(function () { return r.id; }); },
     cancelReq: function (id) { return FB.set('ldg/ureqs/' + id + '/st', 'cancel'); },
@@ -116,8 +126,24 @@
         return FB.update('', up).then(function () { notify(S.cfg && S.cfg.gas, id, 'new'); return { id: id, no: no }; });
       });
     },
-    photo: function (kind, id) { return FB.get('ldg/' + (kind === 'dev' ? 'dph' : 'sph') + '/' + id).then(function (v) { if (v && v.d) { S.photos[kind][id] = v.d; return v.d; } return null; }, function () { return null; }); },
-    setPhoto: function (kind, id, data) { return FB.set('ldg/dph/' + id, { d: data, at: FB.now() }); },
+    photo: function (kind, id) { return FB.get('ldg/' + (kind === 'dev' ? 'dph' : 'sph') + '/' + id).then(function (v) { if (v && v.d) { if (!(S.photos[kind][id] || []).length) S.photos[kind][id] = [v.d]; return v.d; } return null; }, function () { return null; }); },
+    /** 사진 전부(첫 장 + 덧붙인 장). n 이 1이면 덧붙인 장은 읽지 않는다 */
+    photosAll: function (kind, id, n) {
+      var b = kind === 'dev' ? ['dph', 'dphx'] : ['sph', 'sphx'];
+      return Promise.all([FB.get('ldg/' + b[0] + '/' + id), n > 1 ? FB.get('ldg/' + b[1] + '/' + id) : null]).then(function (r) {
+        var a = [], x = r[1] || {}; if (r[0] && r[0].d) a.push(r[0].d);
+        Object.keys(x).sort().forEach(function (k) { if (x[k] && x[k].d) a.push(x[k].d); });
+        if (a.length) S.photos[kind][id] = a; return a;
+      }, function () { return []; });
+    },
+    /** 기기 사진 바꾸기(관리자): 첫 장은 dph, 나머지는 dphx 를 통째로 갈아 끼운다(예전에 더 많던 장이 남지 않게) */
+    setPhoto: function (kind, id, a) {
+      var at = FB.now(), up = {}, x = null;
+      up['dph/' + id] = { d: a[0], at: at };
+      a.slice(1).forEach(function (p, i) { x = x || {}; x['p' + (i + 1)] = { d: p, at: at }; });
+      up['dphx/' + id] = x;
+      return FB.update('ldg', up);
+    },
     loadDev: function (id) { return FB.get('ldg/dlogs/' + id).then(function (v) { v = v || {}; S.logs[id] = Object.keys(v).map(function (k) { return v[k]; }); }); },
     /**
      * 라벨 사진 글자 읽기(Gemini, FB.ai). 설정이 안 됐거나 못 읽으면 null → 사진만 붙는다.
@@ -170,6 +196,7 @@
         };
       });
     },
+    setRound: function (r) { return FB.set('ldg/round', { y: r.y, at: r.at }); },
     /** 관리자가 고친 것 쓰기: 서버에서 받은 모습과 달라진 기록만 골라 한 번에 */
     commit: function () {
       if (!S.isAdmin) return Promise.resolve();
@@ -182,7 +209,7 @@
           var rec = cur[k] ? strip(cur[k]) : null, a = rec ? canon(rec) : null, b = sn[k] === undefined ? null : sn[k];
           if (a === b) return;
           up[name + '/' + k] = rec; undo.push([name, k, b]);
-          if (a === null) { delete sn[k]; if (name === 'subs') up['sph/' + k] = null; } else sn[k] = a;
+          if (a === null) { delete sn[k]; if (name === 'subs') { up['sph/' + k] = null; up['sphx/' + k] = null; } } else sn[k] = a;
         });
       });
       [['places', placesOut], ['life', lifeOut], ['apv', apvOut]].forEach(function (x) {

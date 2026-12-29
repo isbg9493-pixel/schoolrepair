@@ -293,6 +293,9 @@
           "ph": {
             ".validate": "newData.isBoolean()"
           },
+          "pn": {
+            ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 4"
+          },
           "at": {
             ".validate": "newData.isNumber()"
           },
@@ -340,6 +343,23 @@
           },
           "$other": {
             ".validate": false
+          }
+        }
+      },
+      "dphx": {
+        "$id": {
+          ".read": "auth != null",
+          "$k": {
+            ".validate": "$k.matches(/^p[1-3]$/) && newData.hasChildren(['d', 'at'])",
+            "d": {
+              ".validate": "newData.isString() && newData.val().beginsWith('data:image/jpeg;base64,') && newData.val().length <= 700000"
+            },
+            "at": {
+              ".validate": "newData.isNumber()"
+            },
+            "$other": {
+              ".validate": false
+            }
           }
         }
       },
@@ -459,6 +479,9 @@
           "ph": {
             ".validate": "newData.isBoolean()"
           },
+          "pn": {
+            ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 4"
+          },
           "v": {
             "mk": {
               ".validate": "newData.isString() && newData.val().length <= 30"
@@ -498,6 +521,37 @@
           "$other": {
             ".validate": false
           }
+        }
+      },
+      "sphx": {
+        "$id": {
+          ".read": "auth != null",
+          ".write": "auth != null && !data.exists() && newData.parent().parent().child('subs/' + $id + '/by').val() === auth.uid",
+          "$k": {
+            ".validate": "$k.matches(/^p[1-3]$/) && newData.hasChildren(['d', 'at'])",
+            "d": {
+              ".validate": "newData.isString() && newData.val().beginsWith('data:image/jpeg;base64,') && newData.val().length <= 700000"
+            },
+            "at": {
+              ".validate": "newData.isNumber()"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        }
+      },
+      "round": {
+        ".read": "auth != null",
+        ".validate": "newData.hasChildren(['y', 'at'])",
+        "y": {
+          ".validate": "newData.isNumber() && newData.val() >= 2024 && newData.val() <= 2100"
+        },
+        "at": {
+          ".validate": "newData.isNumber()"
+        },
+        "$other": {
+          ".validate": false
         }
       },
       "ureqs": {
@@ -565,6 +619,9 @@
         ".read": true
       },
       "r20261229a": {
+        ".read": true
+      },
+      "r20261229b": {
         ".read": true
       }
     }

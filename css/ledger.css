@@ -200,3 +200,14 @@ a.btn.sm{text-decoration:none}
 
 @media (pointer:coarse){.tb tr.pick td{padding-top:12px;padding-bottom:12px}}
 .hint a{display:inline-block;padding:6px 2px;font-weight:800}
+
+/* 노트북 대여(관리자): 늦은 반납 · 모델별 묶음 */
+.dp-late{background:#fde2e2;color:#8a1c1c}
+.dv.nb-out.late{border-color:#e9a3a3}
+.dv.nb-out .dv-m b{font-size:17px}
+.sum-b.warn{outline:2px solid #e9a3a3}
+.nb-todo{border:2px solid var(--main)}
+.nbg{margin:10px 0 2px}.nbg h3{margin:0 0 8px;font-size:15px}
+.nbg .chip{min-width:64px;justify-content:center}
+.nb-all{margin-top:14px}
+@media (prefers-color-scheme:dark){.dp-late{background:#4a1c1c;color:#ffc9c9}}

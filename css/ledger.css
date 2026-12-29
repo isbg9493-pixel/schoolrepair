@@ -9,7 +9,7 @@
 .grow{flex:1}
 .num{text-align:right!important;font-variant-numeric:tabular-nums;white-space:nowrap}
 .tb-wrap{overflow-x:auto}
-.tb .tag{font-size:11px}
+.tb .tag{font-size:12px}
 
 /* 요약 칸 */
 .sum{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
@@ -187,3 +187,16 @@ a.btn.sm{text-decoration:none}
 .shot-add.sm{min-height:64px;flex-direction:row;flex-wrap:wrap;gap:8px;font-size:16px}
 .shot-add.sm b{font-size:22px}
 .fld.same select{border-color:var(--main)}
+
+/* 찍어 둔 사진 고르기 · 사진 빼기 단추(누름 영역은 44px 이상) */
+.shot-alb{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 14px;font-size:14px;font-weight:800;color:var(--main);cursor:pointer;border-radius:12px}
+.shot-x{width:36px;height:36px}
+.shot-x::after{content:"";position:absolute;inset:-6px}
+/* 학급 이름 한꺼번에 바꾸기 */
+.cmap{display:flex;flex-direction:column;gap:8px;margin:12px 0}
+.cm{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1.2fr);align-items:center;gap:8px;font-weight:800}
+.cm input{min-height:44px;font-size:16px;width:100%}
+.cm input.chg{border-color:var(--main);background:var(--soft)}
+
+@media (pointer:coarse){.tb tr.pick td{padding-top:12px;padding-bottom:12px}}
+.hint a{display:inline-block;padding:6px 2px;font-weight:800}

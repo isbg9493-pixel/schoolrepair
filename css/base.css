@@ -218,3 +218,13 @@ table.tb{width:100%;border-collapse:collapse;font-size:14px}
 @media (prefers-color-scheme:dark){
   .btn.navy,.tabs button.on,.s-tabs button.on{color:#11151d}
 }
+
+/* ── 손가락으로 누르는 기기(휴대폰·아이패드): 누름 영역을 44px 이상으로 (2026-12-29 휴대폰 점검) ── */
+@media (pointer:coarse){
+  .btn.sm{min-height:44px;padding:8px 14px}
+  .top .btn{min-height:44px;padding:8px 12px}
+  .tabs button{min-height:44px}
+  .chips.sm .chip{min-height:44px;padding:8px 13px}
+}
+/* 버튼·라벨 안의 작은 글씨가 12px 아래로 내려가지 않게 */
+small{font-size:max(12.5px,.85em)}

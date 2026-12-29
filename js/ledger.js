@@ -440,29 +440,34 @@ function openShoot(id) {
   var md = openModal('<h3>' + (isNew ? '목록에 없는 기기' : esc(devName(d))) + '</h3><p class="hint">' + esc(S.room) + (d.seat ? ' · ' + esc(d.seat) : '') + ' — 아는 것만 골라 주세요. 몰라도 그대로 누르면 “여기 있어요” 확인이 돼요.</p>' +
     '<div class="shot" id="shotBox"></div>' +
     '<div id="shotForm"></div>');
-  var cur = { mk: d.mk || '', yr: d.yr || '', md: d.md || '', sn: d.sn || '' }, keepNow = function () {}, readOk = false, shotMsg = '';
+  var cur = { t: d.t || 'pc', mk: d.mk || '', yr: d.yr || '', md: d.md || '', sn: d.sn || '' }, keepNow = function () {}, readOk = false, shotMsg = '';
   /** 사진 칸: 찍은 사진(✕ 로 빼기) + 더 찍기 단추. 4장까지 */
   function shots() {
     var box = md.el.querySelector('#shotBox'), n = photos.length;
     box.innerHTML = (n ? '<div class="shots edit">' + photos.map(function (p, i) { return '<div class="shot-t"><img src="' + p + '" alt="찍은 사진 ' + (i + 1) + '"><button type="button" class="shot-x" data-x="' + i + '" aria-label="사진 ' + (i + 1) + ' 빼기">✕</button></div>'; }).join('') + '</div>' : '') +
       (busy ? '<div class="shot-busy"><div class="spin" aria-hidden="true"></div>' + esc(busy) + '</div>' :
-        n < MAX_SHOTS ? '<label class="shot-add' + (n ? ' sm' : '') + '"><input type="file" accept="image/*" capture="environment" id="shotF" hidden><b>📷</b>' + (n ? '사진 더 찍기 <small>' + n + ' / ' + MAX_SHOTS + '장 — 앞모습·뒷면·다른 스티커</small>' : '라벨 사진 찍기 <small>모델명·시리얼이 적힌 스티커 (선택, ' + MAX_SHOTS + '장까지)</small>') + '</label>' :
+        n < MAX_SHOTS ? '<label class="shot-add' + (n ? ' sm' : '') + '"><input type="file" accept="image/*" capture="environment" id="shotF" hidden><b>📷</b>' + (n ? '사진 더 찍기 <small>' + n + ' / ' + MAX_SHOTS + '장 — 앞모습·뒷면·다른 스티커</small>' : '라벨 사진 찍기 <small>모델명·시리얼이 적힌 스티커 (선택, ' + MAX_SHOTS + '장까지)</small>') + '</label>' +
+          '<label class="shot-alb"><input type="file" accept="image/*" multiple id="shotG" hidden>🖼️ 찍어 둔 사진 고르기</label>' :
         '<p class="hint">사진은 ' + MAX_SHOTS + '장까지 붙일 수 있어요.</p>') +
       (shotMsg ? '<p class="hint">' + esc(shotMsg) + '</p>' : '');
     box.querySelectorAll('[data-x]').forEach(function (b) { b.onclick = function () { photos.splice(Number(b.dataset.x), 1); shotMsg = ''; shots(); }; });
-    var f = box.querySelector('#shotF'); if (f) f.onchange = onShot;
+    var f = box.querySelector('#shotF'); if (f) f.onchange = function (e) { var x = e.target.files && e.target.files[0]; if (x) onShot(x); };
+    /* 앨범에서 고르기: 미리 찍어 둔 사진을 한꺼번에(남은 장수만큼) 붙인다. 차례대로 줄여서 넣는다 */
+    var g = box.querySelector('#shotG'); if (g) g.onchange = function (e) {
+      var files = Array.prototype.slice.call(e.target.files || [], 0, MAX_SHOTS - photos.length), i = 0;
+      (function next() { if (i < files.length) onShot(files[i++]).then(next, next); })();
+    };
   }
-  function onShot(e) {
-    var file = e.target.files && e.target.files[0]; if (!file) return;
+  function onShot(file) {
     keepNow();   // 사진을 읽는 동안 다시 그리므로, 그 전에 고른 값을 챙겨 둔다
     var touched = { yr: String(cur.yr) !== String(d.yr || '') };
     /* 글자 읽기(Gemini)는 모델명이나 시리얼을 아직 모를 때만 부른다 — 둘 다 있으면 더 찍는 사진은 붙이기만(시간·사용량 아끼기) */
     var needRead = window.FB && window.FB.aiOn && !(String(cur.md).trim() && String(cur.sn).trim());
     busy = needRead ? '사진 속 글자를 읽는 중…' : '사진을 준비하는 중…'; shotMsg = ''; shots();
-    shrinkPhoto(file).then(function (data) {
+    return shrinkPhoto(file).then(function (data) {
       if (!data) { busy = false; shotMsg = '사진을 쓰지 못했어요. 아래에서 직접 골라 주세요.'; shots(); return; }
       photos.push(data);
-      return (needRead ? DB.readLabel(data, isNew ? { t: cur.t || 'pc' } : d).then(null, function () { return null; }) : Promise.resolve(null)).then(function (v) {
+      return (needRead ? DB.readLabel(data, isNew ? { t: cur.t || 'pc' } : Object.assign({}, d, { t: cur.t || d.t })).then(null, function () { return null; }) : Promise.resolve(null)).then(function (v) {
         busy = false;
         shotMsg = v ? '' : needRead ? '글자를 읽지 못했어요. 사진은 붙였으니 아는 것만 골라 주세요.' : photos.length > 1 ? '' : '사진을 붙였어요. 정보담당이 사진을 보고 채울 수 있어요.';
         shots(); keepNow();
@@ -472,11 +477,12 @@ function openShoot(id) {
     }, function () { busy = false; shotMsg = '사진을 쓰지 못했어요.'; shots(); });
   }
   function form() {
-    var f = md.el.querySelector('#shotForm'), t = isNew ? (cur.t || 'pc') : d.t, makers = makersOf(t), custom = cur.mk && makers.indexOf(cur.mk) < 0;
+    var f = md.el.querySelector('#shotForm'), t = cur.t || 'pc', makers = makersOf(t), custom = cur.mk && makers.indexOf(cur.mk) < 0;
     var Y = new Date().getFullYear(), years = ''; for (var y = Y; y >= 2008; y--) years += '<option value="' + y + '"' + (Number(cur.yr) === y ? ' selected' : '') + '>' + y + '년</option>';
     var cands = sameCands(t, S.room, id);
     f.innerHTML = (cur.same ? '<div class="note good">「' + esc(cur.same) + '」와 같은 값으로 채웠어요. 사진 없이 그대로 제출해도 돼요.</div>' : readOk ? '<div class="note good">사진에서 읽은 값이에요. 틀린 곳만 고쳐 주세요.</div>' : '') +
-      (isNew ? '<div class="fld"><label for="fT">종류</label><select id="fT">' + TYPE_ORDER.map(function (k) { return '<option value="' + k + '"' + (k === t ? ' selected' : '') + '>' + TYPES[k].l + '</option>'; }).join('') + '</select></div>' : '') +
+      /* 종류: 새 기기는 고르고, 있던 기기는 조사 때 잘못 적힌 경우에만 고친다(예: 모니터로 적힌 일체형 컴퓨터) */
+      '<div class="fld"><label for="fT">종류' + (isNew ? '' : ' <small class="muted">다르게 적혀 있으면 고쳐 주세요</small>') + '</label><select id="fT">' + TYPE_ORDER.map(function (k) { return '<option value="' + k + '"' + (k === t ? ' selected' : '') + '>' + TYPES[k].i + ' ' + TYPES[k].l + (!isNew && k === d.t ? ' (지금)' : '') + '</option>'; }).join('') + '</select></div>' +
       (cands.length ? '<div class="fld same"><label for="fSame">📋 같은 제품이 이 실에 있으면 고르기 <small class="muted">사진을 안 찍어도 돼요</small></label><select id="fSame"><option value="">— 고르지 않음 —</option>' +
         cands.map(function (c, i) { return '<option value="' + i + '"' + (cur.sameI === i ? ' selected' : '') + '>' + esc([c.mk, c.md].filter(Boolean).join(' ') + (c.yr ? ' · ' + c.yr + '년' : '') + ' — ' + c.name + (c.n > 1 ? ' 외 ' + (c.n - 1) + '대' : '') + '와 동일') + '</option>'; }).join('') + '</select></div>' : '') +
       '<div class="fld"><span class="lbl">제조사 <small>(선택)</small></span><div class="chips sm" id="fMk" role="group" aria-label="제조사">' +
@@ -498,7 +504,7 @@ function openShoot(id) {
         form(); if (b.dataset.mk === '*' && cur.mk) md.el.querySelector('#fMkX').focus();
       };
     });
-    if (isNew) f.querySelector('#fT').onchange = function () { keep(); cur.t = this.value; if (makersOf(cur.t).indexOf(cur.mk) < 0) cur.mk = ''; cur.same = ''; cur.sameI = null; form(); };
+    f.querySelector('#fT').onchange = function () { keep(); cur.t = this.value; if (makersOf(cur.t).indexOf(cur.mk) < 0) cur.mk = ''; cur.same = ''; cur.sameI = null; form(); };
     /* 같은 제품 고르기: 제조사·모델·연식만 따라 넣는다. 시리얼은 기기마다 다르므로 건드리지 않는다 */
     if (cands.length) f.querySelector('#fSame').onchange = function () {
       keep();
@@ -510,14 +516,14 @@ function openShoot(id) {
     f.querySelector('#shotOk').onclick = function () {
       if (busy) { toast('사진을 줄이는 중이에요. 잠시만요'); return; }
       keep();
-      var val = {}, tt = isNew ? g('fT') : d.t, p, btn = this, n = photos.length;
+      var val = {}, tt = g('fT') || d.t, p, btn = this, n = photos.length;
       if (cur.mk.trim()) val.mk = cur.mk.trim().slice(0, 30); if (cur.md) val.md = cur.md.slice(0, 40); if (cur.sn) val.sn = cur.sn.slice(0, 40);
       if (cur.yr) val.yr = Number(cur.yr); if (cur.memo) val.memo = cur.memo.slice(0, 100);
       else if (cur.same) val.memo = ('「' + cur.same + '」와 같은 제품').slice(0, 100);   // 정보담당이 어떤 기기 값을 따랐는지 알 수 있게
       /* 전부 선택 사항: 아무것도 안 골라도 '이 자리에 있어요' 확인으로 받는다(재물조사에는 그것만으로도 쓸모가 있다) */
       btn.disabled = true;
       if (S.admin) {
-        var patch = Object.assign({ st: 'ok' }, val);
+        var patch = Object.assign({ st: 'ok' }, val); if (!isNew && tt !== d.t) patch.t = tt;
         if (n) { patch.ph = true; if (n > 1) patch.pn = n; else if (!isNew) patch.pn = ''; }   // 한 장으로 바꾸면 예전 장수는 지운다
         p = (isNew ? DB.addDev(Object.assign({ t: tt, loc: S.room, seat: '' }, patch)) : DB.saveDev(id, patch, 'ok', n ? '촬영으로 확인' : cur.same ? '같은 제품 값으로 확인' : '직접 보고 확인').then(function () { return id; }))
           .then(function (did) { return n ? DB.setPhoto('dev', did, photos) : null; });
@@ -577,7 +583,7 @@ function showDev(id) {
 function editDev(id) {
   var d = S.devs[id];
   var F = [['mk', '제조사', 'text'], ['md', '모델명', 'text'], ['sn', '시리얼(S/N)', 'text'], ['yr', '연식(년)', 'number'], ['mfg', '제조연월', 'month'], ['acq', '취득일 — 내용연수 기준', 'date'], ['price', '취득가격(원)', 'number'], ['seat', '자리', 'text'], ['memo', '메모', 'text']];
-  var md = openModal('<h3>✏️ ' + esc(devName(d)) + '</h3><div class="f2">' + F.map(function (f) {
+  var md = openModal('<h3>✏️ ' + esc(devName(d)) + '</h3><div class="fld"><label for="e_t">종류</label><select id="e_t">' + TYPE_ORDER.map(function (k) { return '<option value="' + k + '"' + (k === d.t ? ' selected' : '') + '>' + TYPES[k].i + ' ' + TYPES[k].l + '</option>'; }).join('') + '</select></div><div class="f2">' + F.map(function (f) {
     return '<div class="fld"><label for="e_' + f[0] + '">' + f[1] + '</label><input id="e_' + f[0] + '" type="' + f[2] + '"' + (f[2] === 'number' ? ' inputmode="numeric"' : '') + ' value="' + esc(d[f[0]] == null ? '' : d[f[0]]) + '"></div>';
   }).join('') + '</div><label class="ck"><input type="checkbox" id="e_rent"' + (d.rent ? ' checked' : '') + '> 임대 물품이에요 (내용연수 계산에서 빼요)</label>' +
     '<div class="row end"><button type="button" class="btn main" id="eOk">저장</button></div>');
@@ -585,6 +591,7 @@ function editDev(id) {
     var p = {}, ch = [];
     F.forEach(function (f) { var v = md.el.querySelector('#e_' + f[0]).value.trim(); if (f[2] === 'number' && v) v = Number(v); if (String(d[f[0]] == null ? '' : d[f[0]]) !== String(v)) { p[f[0]] = v; ch.push(f[1].split(' — ')[0].split('(')[0]); } });
     var r = md.el.querySelector('#e_rent').checked; if (!!d.rent !== r) { p.rent = r || ''; ch.push('임대'); }
+    var nt = md.el.querySelector('#e_t').value; if (TYPES[nt] && nt !== d.t) { ch.push('종류(' + TYPES[d.t].l + ' → ' + TYPES[nt].l + ')'); p.t = nt; }
     if (p.yr && (p.yr < 1990 || p.yr > new Date().getFullYear() + 1)) { toast('연식을 다시 확인해 주세요'); return; }
     if (p.acq && parseYmd(p.acq) > new Date()) { toast('취득일이 오늘보다 뒤예요'); return; }
     if (!ch.length) { md.close(); openDev(id); return; }
@@ -861,13 +868,13 @@ function drawAdmin(m) {
     '<section class="card"><h2 class="h2">📥 선생님이 제출한 기기 정보 <small>' + subs.length + '건</small></h2>' + (subs.length ? '<div class="subs">' + subs.map(function (s) {
       var d = s.dev ? S.devs[s.dev] : null, v = s.v || {}, T = TYPES[s.t] || TYPES.etc;
       return '<div class="sub">' + (s.ph ? '<img src="' + BLANK + '" data-ph="sub:' + s.id + '" alt="제출한 라벨 사진">' : '<div class="sub-noph">사진 없음</div>') + '<div class="sub-m"><b>' + esc(s.loc) + ' · ' + esc(d ? devName(d) : T.l + ' (새 기기)') + '</b>' +
-        '<small>' + esc([v.mk, v.md].filter(Boolean).join(' ') || '제조사·모델 안 적음') + (v.sn ? ' · S/N ' + esc(v.sn) : '') + (v.yr ? ' · ' + v.yr + '년식' : '') + '</small>' + (v.memo ? '<small>메모: ' + esc(v.memo) + '</small>' : '') +
+        (d && s.t !== d.t ? '<small><b>종류 바꿈: ' + esc(TYPES[d.t].l) + ' → ' + esc(T.l) + '</b></small>' : '') + '<small>' + esc([v.mk, v.md].filter(Boolean).join(' ') || '제조사·모델 안 적음') + (v.sn ? ' · S/N ' + esc(v.sn) : '') + (v.yr ? ' · ' + v.yr + '년식' : '') + '</small>' + (v.memo ? '<small>메모: ' + esc(v.memo) + '</small>' : '') +
         '<small class="muted">' + esc(s.who) + ' · ' + fmtFull(s.at) + '</small><div class="row">' + (s.pn > 1 ? '<button type="button" class="btn sm" data-shots="' + s.id + '">📷 사진 ' + s.pn + '장 보기</button>' : '') + '<button type="button" class="btn sm main" data-ok="' + s.id + '">장부에 반영</button><button type="button" class="btn sm ghost" data-no="' + s.id + '">돌려보내기</button></div></div></div>';
     }).join('') + '</div>' : '<div class="empty"><b>📭</b>기다리는 제출이 없어요</div>') + '</section>' +
     drawPlacesCard() +
     '<section class="card"><h2 class="h2">🗓️ 학년도 조사</h2><p class="hint">' + (S.round ? '지금은 <b>' + S.round.y + '학년도</b> 조사 중이에요 (' + fmtFull(S.round.at) + ' 시작). ' : '아직 학년도 조사를 시작한 적이 없어요(처음 조사 자료를 확인하는 중). ') +
       '새 학년도 조사를 시작하면 기기 정보(위치·모델·사진·이력)는 그대로 두고 <b>확인됨 → 미확인</b>으로만 돌려요. 선생님은 우리 반·맡은 실을 다시 고르고, 작년 기기는 ✅ 올해도 있어요, 새 기기는 ➕ 기기 추가로 넣어요. 시작할 때 지금 장부를 CSV로 한 번 내려받아 둬요.</p>' +
-      '<div class="row end"><button type="button" class="btn" id="roundGo">새 학년도 조사 시작</button></div></section>' +
+      '<div class="row end"><button type="button" class="btn" id="clsMap">🏫 학급 이름 한꺼번에 바꾸기</button><button type="button" class="btn" id="roundGo">새 학년도 조사 시작</button></div></section>' +
     '<section class="card"><h2 class="h2">내용연수 표</h2><p class="hint">조달청 고시 「내용연수」 별표 1의 숫자예요. 고시가 바뀌면 여기만 고치면 돼요. <i class="tag">확인 전</i>은 품목 분류에 따라 달라질 수 있는 종류, 0은 아직 안 넣은 종류예요.</p><div class="lifes">' +
       TYPE_ORDER.map(function (t) { var L = S.life[t] || { y: 0 }; return '<label class="lf"><span>' + TYPES[t].i + ' ' + TYPES[t].l + (L.ok ? '' : ' <i class="tag">확인 전</i>') + '</span><input type="number" inputmode="numeric" min="0" max="30" data-life="' + t + '" value="' + (L.y || 0) + '" aria-label="' + TYPES[t].l + ' 내용연수"><em>년</em></label>'; }).join('') + '</div>' +
       '<details class="more"><summary>근거 보기</summary><ul class="life-src">' + TYPE_ORDER.filter(function (t) { return (S.life[t] || {}).src; }).map(function (t) { var L = S.life[t], n = (DEF_LIFE[t] || {}).note; return '<li><b>' + TYPES[t].l + '</b> ' + esc(L.src) + (n ? '<br><span class="muted">' + esc(n) + '</span>' : '') + '</li>'; }).join('') + '</ul><p class="hint">불용 결정 전에는 K-에듀파인 물품대장의 내용연수와 현행 조달청 고시를 꼭 다시 확인해 주세요. 지나도 쓸 수 있으면 계속 쓰는 것이 원칙이에요.</p></details>' +
@@ -879,6 +886,7 @@ function drawAdmin(m) {
   m.querySelectorAll('[data-ok]').forEach(function (b) {
     b.onclick = function () {
       var s = S.subs[b.dataset.ok], patch = Object.assign({ st: 'ok' }, s.v || {});   // 적은 것만 반영, 빈칸은 원래 값 그대로
+      if (s.dev && S.devs[s.dev] && TYPES[s.t] && s.t !== S.devs[s.dev].t) patch.t = s.t;   // 선생님이 종류를 고쳐 보냈으면 그것도
       b.disabled = true;
       (s.ph ? DB.photosAll('sub', s.id, s.pn || 1) : Promise.resolve([])).then(function (ph) {
         ph = ph && ph.length ? ph : null;
@@ -904,6 +912,7 @@ function drawAdmin(m) {
     downloadText(name, '\ufeff' + txt, 'text/csv;charset=utf-8'); toast(rows.length + '줄을 내려받았어요');
   }
   var sorted = all().sort(function (a, b) { return natCmp(a.loc || 'ㅎ', b.loc || 'ㅎ') || TYPE_ORDER.indexOf(a.t) - TYPE_ORDER.indexOf(b.t); });
+  $('clsMap').onclick = openClassMap;
   $('roundGo').onclick = function () {
     var now = new Date(), def = S.round ? S.round.y + 1 : now.getFullYear() + (now.getMonth() >= 9 ? 1 : 0), nOk = all().filter(function (d) { return d.st === 'ok'; }).length;
     ask('새 학년도 조사를 시작할까요?', '몇 학년도인지 숫자로 적어 주세요. 확인됨 ' + nOk + '대가 미확인으로 돌아가요. 기기 정보는 지워지지 않지만 되돌리는 단추는 없어요.', { input: '예: ' + def, need: true, max: 4, ok: '조사 시작', danger: true }).then(function (v) {
@@ -1039,6 +1048,38 @@ function editPlace(n) {
   };
 }
 /** 실 이름이 바뀌거나(to) 없어지면(null) 그 이름을 쓰는 곳을 모두 고친다 */
+/** 학급 이름 한꺼번에 바꾸기(새 학년도): 교실(방)과 그 안의 기기는 그대로이고, 들어오는 학급 이름만 바뀔 때.
+    '5학년 1반 → 4학년 2반'이면서 '4학년 2반 → 6학년 1반'처럼 서로 맞바뀌는 경우가 있어서 하나씩 바꾸면 섞인다
+    → 먼저 전부 임시 이름으로 옮긴 뒤 새 이름으로 옮긴다(한 번의 render = 한 번의 저장). */
+function openClassMap() {
+  var cls = S.places.filter(function (p) { return p.g === '학급'; });
+  if (!cls.length) { toast('학급으로 묶인 실이 없어요'); return; }
+  var md = openModal('<h3>🏫 학급 이름 한꺼번에 바꾸기</h3><p class="hint">교실과 그 안의 기기는 그대로 두고 <b>이름만</b> 바꿔요. 올해 그 교실을 쓰는 학급 이름으로 고쳐 주세요. 안 바뀌는 곳은 그대로 두면 돼요. 서로 맞바뀌어도 괜찮아요.</p>' +
+    '<div class="cmap">' + cls.map(function (p, i) { return '<label class="cm"><span>' + esc(p.n) + ' <small class="muted">' + roomDevs(p.n).length + '대</small></span><b aria-hidden="true">→</b><input data-cm="' + i + '" maxlength="30" value="' + esc(p.n) + '" aria-label="' + esc(p.n) + ' 교실의 올해 이름" autocomplete="off"></label>'; }).join('') + '</div>' +
+    '<div class="row end"><button type="button" class="btn main big" id="cmOk">이름 바꾸기</button></div>');
+  var ins = md.el.querySelectorAll('[data-cm]');
+  ins.forEach(function (i) { i.oninput = function () { i.classList.toggle('chg', i.value.trim() !== cls[Number(i.dataset.cm)].n); }; });
+  md.el.querySelector('#cmOk').onclick = function () {
+    var to = cls.map(function (p, i) { return ins[i].value.trim().replace(/\s+/g, ' '); }), chg = [];
+    for (var i = 0; i < cls.length; i++) {
+      if (!to[i]) { toast('이름이 빈 곳이 있어요'); ins[i].focus(); return; }
+      if (/[.#$\[\]\/]/.test(to[i])) { toast('이름에 . # $ [ ] / 는 쓸 수 없어요'); ins[i].focus(); return; }
+      if (to.indexOf(to[i]) !== i) { toast('"' + to[i] + '" 이름이 두 번 나와요'); ins[i].focus(); return; }
+      if (S.places.some(function (p) { return p.g !== '학급' && p.n === to[i]; })) { toast('"' + to[i] + '"은(는) 이미 있는 실 이름이에요'); ins[i].focus(); return; }
+      if (to[i] !== cls[i].n) chg.push(i);
+    }
+    if (!chg.length) { md.close(); toast('바뀐 이름이 없어요'); return; }
+    ask('학급 이름 ' + chg.length + '곳을 바꿀까요?', chg.slice(0, 8).map(function (i) { return esc(cls[i].n) + ' → <b>' + esc(to[i]) + '</b>'; }).join('<br>') + (chg.length > 8 ? '<br>… 외 ' + (chg.length - 8) + '곳' : ''), { ok: '바꾸기' }).then(function (v) {
+      if (!v) return;
+      var from = chg.map(function (i) { return cls[i].n; });
+      chg.forEach(function (i, k) { renamePlaceRefs(from[k], '\u0001' + k); });           // ① 임시 이름으로
+      chg.forEach(function (i, k) { cls[i].n = to[i]; renamePlaceRefs('\u0001' + k, to[i]); });   // ② 새 이름으로
+      S.places.sort(function (x, y) { return natCmp(x.n, y.n); });
+      if (S.me) store('lg_me', S.me);
+      md.close(); toast('학급 이름 ' + chg.length + '곳을 바꿨어요'); render();
+    });
+  };
+}
 function renamePlaceRefs(from, to) {
   if (to) {
     all().forEach(function (d) { if (d.loc === from) d.loc = to; });

@@ -728,6 +728,7 @@ function drawSetup(m) {
   var D = S.draft || (S.draft = S.me ? { name: S.me.name, cls: S.me.cls || '', rooms: (S.me.rooms || []).filter(function (r) { return r !== S.me.cls; }), seats: JSON.parse(JSON.stringify(S.me.seats || {})) } : { name: '', cls: null, rooms: [], seats: {} });
   var cls = S.places.filter(function (p) { return p.g === '학급'; }), etc = S.places.filter(function (p) { return p.g !== '학급'; });
   m.innerHTML = '<section class="card setup"><h2 class="h2">' + (S.me && S.round && S.me.ry !== S.round.y ? '🗓️ ' + S.round.y + '학년도예요. 우리 반·맡은 실을 다시 확인해 주세요' : S.me ? '내 정보 바꾸기' : '처음 한 번만 알려 주세요') + '</h2>' +
+    '<p class="hint"><a href="guide.html">📖 처음이세요? 그림으로 보는 사용법</a></p>' +
     '<div class="fld"><label for="meName"><em class="stp">1</em> 성함</label><input id="meName" maxlength="20" placeholder="예: 홍길동" autocomplete="name" value="' + esc(D.name) + '"></div>' +
     '<div class="fld"><span class="lbl"><em class="stp">2</em> 우리 반 <small>하나만</small></span><div class="chips" role="group" aria-label="우리 반">' +
       cls.map(function (p) { return '<button type="button" class="chip" data-cls="' + esc(p.n) + '" aria-pressed="' + (D.cls === p.n) + '">' + esc(p.n) + '</button>'; }).join('') +
@@ -778,6 +779,7 @@ function mineRow(d) {
 function drawMine(m) {
   var h = '<section class="card me"><div class="bar-row"><div><b>' + esc(S.me.name) + '</b> 선생님<div class="chips sm me-rooms">' + S.me.rooms.map(function (r) { return '<span class="tag">' + esc(roomLabel(r)) + '</span>'; }).join('') + '</div></div><button type="button" class="btn sm ghost" id="meEdit">바꾸기</button></div></section>';
   if (S.round) h += '<div class="note"><b>🗓️ ' + S.round.y + '학년도 기기 조사</b><br>작년 기기가 올해도 그 자리에 있으면 <b>✅ 올해도 있어요</b>, 새로 온 기기는 <b>➕ 기기 추가</b>로 사진을 찍어 넣어 주세요. 없어진 기기는 그대로 두면 정보담당이 확인해요.</div>';
+  h += '<p class="hint guide-l"><a href="guide.html">📖 그림으로 보는 사용법</a></p>';
   S.me.rooms.forEach(function (rm) {
     /* 자리를 골랐으면: 내 자리 기기 + 자리 없이 함께 쓰는 기기(TV·공용 프린터)만. 다른 사람 자리는 접어 둔다 */
     var allD = roomDevs(rm), pk = mySeats(rm);

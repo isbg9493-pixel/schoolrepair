@@ -211,3 +211,5 @@ a.btn.sm{text-decoration:none}
 .nbg .chip{min-width:64px;justify-content:center}
 .nb-all{margin-top:14px}
 @media (prefers-color-scheme:dark){.dp-late{background:#4a1c1c;color:#ffc9c9}}
+
+.guide-l{text-align:right;margin:2px 4px 0}

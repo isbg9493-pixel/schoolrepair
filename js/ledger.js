@@ -349,13 +349,18 @@ function drawRooms(m) {
         '<div class="bar"><u style="width:' + pc + '%"></u></div><small>확인 ' + c + ' / ' + ds.length + '</small></button>';
     }).join('') + '</div>';
   } else {
+    /* 조사 진행: 제출해 두고 반영을 기다리는 것도 보이게 한다(반영 전에는 '확인'으로 안 세어져서 안 한 실처럼 보였다) */
+    var sbd = subbedIds(), idle = [], waitN = 0;
+    S.places.forEach(function (p) { var ds = roomDevs(p.n); if (!ds.length) return; var w = ds.filter(function (d) { return d.st === 'unk' && sbd[d.id]; }).length; waitN += w; if (!w && !ds.some(function (d) { return d.st !== 'unk'; })) idle.push(p.n); });
+    if (S.admin) h += '<div class="note">' + (waitN ? '📮 선생님 제출 <b>' + waitN + '대</b>가 반영을 기다려요(⚙️ 관리에서 반영). ' : '') + (idle.length ? '아직 손대지 않은 실 <b>' + idle.length + '곳</b>: ' + esc(idle.slice(0, 12).join(', ')) + (idle.length > 12 ? ' 외 ' + (idle.length - 12) + '곳' : '') : '모든 실이 조사를 시작했어요 👍') + '</div>';
     ['학급', '특별실', '일반실'].forEach(function (g) {
       var ps = S.places.filter(function (p) { return p.g === g; }); if (!ps.length) return;
       h += '<h2 class="h2 out">' + g + '</h2><div class="rooms">' + ps.map(function (p) {
         var ds = roomDevs(p.n), c = ds.filter(function (d) { return d.st !== 'unk'; }).length, o = ds.filter(function (d) { return lifeOf(d, S.life).s === 'over'; }).length;
-        var pc = ds.length ? Math.round(c / ds.length * 100) : 0;
+        var w = ds.filter(function (d) { return d.st === 'unk' && sbd[d.id]; }).length;
+        var pc = ds.length ? Math.round((c + w) / ds.length * 100) : 0;
         return '<button type="button" class="room" data-room="' + esc(p.n) + '"><b>' + esc(p.n) + '</b><span>' + ds.length + '대' + (o ? ' · <em>지남 ' + o + '</em>' : '') + '</span>' +
-          '<div class="bar"><u style="width:' + pc + '%"></u></div><small>확인 ' + c + ' / ' + ds.length + '</small></button>';
+          '<div class="bar"><u style="width:' + pc + '%"></u></div><small>확인 ' + c + ' / ' + ds.length + (w ? ' · 제출 ' + w : '') + '</small></button>';
       }).join('') + '</div>';
     });
   }
@@ -457,6 +462,8 @@ function sameCands(t, room, exceptId) {
 }
 /** 한 실에 같은 종류가 BULK_MIN 대 이상이면(컴퓨터실 학생용 컴퓨터 등) 한꺼번에 확인할 수 있게 한다.
     [{t, total, left:[아직 확인·제출 안 한 기기]}] */
+/** 선생님이 제출해 두고 아직 장부에 반영 안 된 기기 id 모음 — 진행률에서 '한 것'으로 센다 */
+function subbedIds() { var m = {}; Object.keys(S.subs).forEach(function (k) { if (S.subs[k].dev) m[S.subs[k].dev] = 1; }); return m; }
 var BULK_MIN = 5;
 function bulkGroups(room) {
   var subbed = {}, g = {}; Object.keys(S.subs).forEach(function (k) { if (S.subs[k].dev) subbed[S.subs[k].dev] = 1; });
@@ -890,8 +897,9 @@ function drawMine(m) {
     var allD = roomDevs(rm), pk = mySeats(rm);
     var mine = pk.length ? allD.filter(function (d) { return d.seat && pk.indexOf(seatKey(d.seat)) >= 0; }) : allD;
     var shared = pk.length ? allD.filter(function (d) { return !d.seat; }) : [], ds = mine.concat(shared), other = allD.length - ds.length;
-    var c = ds.filter(function (d) { return d.st !== 'unk'; }).length, pc = ds.length ? Math.round(c / ds.length * 100) : 0;
-    h += '<section class="card"><h2 class="h2">' + esc(roomLabel(rm)) + ' <small>' + ds.length + '대 · 확인 ' + c + ' / ' + ds.length + '</small></h2><div class="bar"><u style="width:' + pc + '%"></u></div>' +
+    /* 제출만 해도 '한 것'으로 센다 — 반영 전이라고 0 / 5 로 남으면 선생님은 안 된 줄 안다 */
+    var sbd = subbedIds(), c = ds.filter(function (d) { return d.st !== 'unk' || sbd[d.id]; }).length, pc = ds.length ? Math.round(c / ds.length * 100) : 0;
+    h += '<section class="card"><h2 class="h2">' + esc(roomLabel(rm)) + ' <small>' + ds.length + '대 · ' + (ds.length && c === ds.length ? '✅ 다 했어요' : '한 것 ' + c + ' / ' + ds.length) + '</small></h2><div class="bar"><u style="width:' + pc + '%"></u></div>' +
       bulkGroups(rm).map(function (g) { return '<div class="note bk-note"><b>' + TYPES[g.t].i + ' ' + esc(TYPES[g.t].l) + ' ' + g.total + '대</b> — 아직 ' + g.left.length + '대 남았어요. 같은 모델이면 한 번에 확인할 수 있어요.<div class="row end"><button type="button" class="btn sm main" data-bulk="' + esc(rm) + '" data-bt="' + g.t + '">한꺼번에 확인</button></div></div>'; }).join('') +
       (mine.length ? '<div class="dvs mine">' + mine.map(mineRow).join('') + '</div>' : pk.length ? '<p class="muted">이 자리로 등록된 기기가 없어요. 아래 ➕ 기기 추가로 넣어 주세요.</p>' : '<div class="empty"><b>📦</b>등록된 기기가 없어요. 아래 ➕ 기기 추가로 넣어 주세요.</div>') +
       (shared.length ? '<h4 class="h4">함께 쓰는 기기</h4><div class="dvs mine">' + shared.map(mineRow).join('') + '</div>' : '') +

@@ -650,7 +650,7 @@ function showDev(id) {
       '<h4>이력</h4>' + ((S.logs[id] || []).length ? '<ul class="tl">' + S.logs[id].slice().sort(function (a, b) { return b.at - a.at; }).map(function (g) { return '<li><div class="tl-h"><b>' + (LOG_ACT[g.a] || g.a) + '</b><small>' + fmtFull(g.at) + ' · ' + esc(g.who) + '</small></div>' + (g.t ? '<div class="tl-t">' + esc(g.t) + '</div>' : '') + '</li>'; }).join('') + '</ul>' : '<p class="muted">이력이 없어요</p>') +
     '</div></div>' +
     '<div class="d-act">' + (S.admin
-      ? '<button type="button" class="btn main" data-a="edit">✏️ 고치기</button><button type="button" class="btn" data-a="move">🚚 위치 옮기기</button><button type="button" class="btn" data-a="st">상태 바꾸기</button><button type="button" class="btn ghost" data-a="del">🗑️ 지우기</button>'
+      ? '<button type="button" class="btn main" data-a="edit">✏️ 고치기</button><button type="button" class="btn" data-a="move">🚚 위치 옮기기</button><button type="button" class="btn" data-a="seat">🪑 자리(직책) 바꾸기</button><button type="button" class="btn" data-a="st">상태 바꾸기</button><button type="button" class="btn ghost" data-a="del">🗑️ 지우기</button>'
       : (d.loc ? '<button type="button" class="btn main" data-a="shoot">✅ 확인·정보 적기</button><button type="button" class="btn" data-a="rep">🔧 수리 신청</button>' : '<span class="muted">대여는 💼 노트북에서 신청해요</span>')) + '</div>',
     { wide: true, onClose: function () { if (!leaving && S.back) { var f = S.back; S.back = null; f(); } } });
   loadPhotos(md.el);
@@ -660,12 +660,13 @@ function showDev(id) {
   A('toner', function () { S.back = null; md.close(); openToner(id); });
   A('edit', function () { md.close(); editDev(id); });
   A('move', function () { md.close(); moveDev(id); });
+  A('seat', function () { md.close(); seatDev(id); });
   A('st', function () { md.close(); setStat(id); });
   A('del', function () { askDelDev(id, function () { var b = S.back; S.back = null; md.close(); if (b) b(); }); });
 }
 function editDev(id) {
   var d = S.devs[id];
-  var F = [['mk', '제조사', 'text'], ['md', '모델명', 'text'], ['sn', '시리얼(S/N)', 'text'], ['yr', '연식(년)', 'number'], ['mfg', '제조연월', 'month'], ['acq', '취득일 — 내용연수 기준', 'date'], ['price', '취득가격(원)', 'number'], ['seat', '자리', 'text'], ['memo', '메모', 'text']];
+  var F = [['mk', '제조사', 'text'], ['md', '모델명', 'text'], ['sn', '시리얼(S/N)', 'text'], ['yr', '연식(년)', 'number'], ['mfg', '제조연월', 'month'], ['acq', '취득일 — 내용연수 기준', 'date'], ['price', '취득가격(원)', 'number'], ['seat', '자리(직책)', 'text'], ['memo', '메모', 'text']];
   var md = openModal('<h3>✏️ ' + esc(devName(d)) + '</h3><div class="fld"><label for="e_t">종류</label><select id="e_t">' + TYPE_ORDER.map(function (k) { return '<option value="' + k + '"' + (k === d.t ? ' selected' : '') + '>' + TYPES[k].i + ' ' + TYPES[k].l + '</option>'; }).join('') + '</select></div><div class="f2">' + F.map(function (f) {
     return '<div class="fld"><label for="e_' + f[0] + '">' + f[1] + '</label><input id="e_' + f[0] + '" type="' + f[2] + '"' + (f[2] === 'number' ? ' inputmode="numeric"' : '') + ' value="' + esc(d[f[0]] == null ? '' : d[f[0]]) + '"></div>';
   }).join('') + '</div><label class="ck"><input type="checkbox" id="e_rent"' + (d.rent ? ' checked' : '') + '> 임대 물품이에요 (내용연수 계산에서 빼요)</label>' +
@@ -692,6 +693,27 @@ function moveDev(id) {
       DB.saveDev(id, { loc: to, seat: '' }, 'move', (d.loc || '보관함') + ' → ' + to).then(function () { md.close(); toast(to + '(으)로 옮겼어요'); render(); openDev(id); });
     };
   });
+}
+/** 자리(직책) 바꾸기(관리자): 그 실에 있는 자리를 눌러 고르거나 새로 적는다. 비우면 '함께 쓰는 기기'가 된다.
+    선생님 화면은 자리로 내 기기를 가려 보여 주므로, 담당이 바뀌면 여기서 옮겨 준다 */
+function seatDev(id) {
+  var d = S.devs[id], room = d.loc || '', names = {}, list = [];
+  var p = S.places.filter(function (x) { return x.n === room; })[0];
+  ((p && p.seats) || []).forEach(function (k) { if (!names[k]) { names[k] = 1; list.push(k); } });
+  roomDevs(room).forEach(function (x) { if (x.seat && !names[x.seat]) { names[x.seat] = 1; list.push(x.seat); } });
+  list.sort(natCmp);
+  var md = openModal('<h3>🪑 자리(직책) 바꾸기</h3><p class="hint">' + esc(room || '보관함') + ' · ' + esc(devName(d)) + ' — 지금: <b>' + esc(d.seat || '자리 없음(함께 쓰는 기기)') + '</b></p>' +
+    (list.length ? '<div class="fld"><span class="lbl">이 실의 자리에서 고르기</span><div class="chips sm">' + list.map(function (k) { return '<button type="button" class="chip' + (k === d.seat ? ' on' : '') + '" data-seat-to="' + esc(k) + '">' + esc(k) + '</button>'; }).join('') + '</div></div>' : '') +
+    '<div class="fld"><label for="sNew">새 자리 직접 적기</label><input id="sNew" maxlength="20" placeholder="예: 교무부장, 학생 12" autocomplete="off"></div>' +
+    '<div class="row end"><button type="button" class="btn ghost" id="sNone">자리 없음 <small>(함께 쓰는 기기)</small></button><button type="button" class="btn main" id="sOk">적은 자리로 저장</button></div>');
+  var save = function (to) {
+    to = String(to || '').trim().replace(/\s+/g, ' ').slice(0, 20);
+    if (to === (d.seat || '')) { md.close(); openDev(id); return; }
+    DB.saveDev(id, { seat: to }, 'edit', '자리: ' + (d.seat || '없음') + ' → ' + (to || '없음')).then(function () { md.close(); toast(to ? '자리를 “' + to + '”(으)로 바꿨어요' : '함께 쓰는 기기로 바꿨어요'); render(); openDev(id); });
+  };
+  md.el.querySelectorAll('[data-seat-to]').forEach(function (b) { b.onclick = function () { save(b.dataset.seatTo); }; });
+  md.el.querySelector('#sNone').onclick = function () { save(''); };
+  md.el.querySelector('#sOk').onclick = function () { var v = md.el.querySelector('#sNew').value.trim(); if (!v) { toast('자리 이름을 적어 주세요'); md.el.querySelector('#sNew').focus(); return; } save(v); };
 }
 function setStat(id) {
   var d = S.devs[id];

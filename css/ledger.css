@@ -217,3 +217,14 @@ a.btn.sm{text-decoration:none}
 /* 관리자 실 목록: 줄 옆 지우기 단추 */
 .dv-del{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:center}
 .dv-del>.btn{min-width:44px;min-height:44px;padding:8px}
+
+/* 같은 모델 한꺼번에 확인 */
+.bk-note{background:var(--soft);border:1.5px solid var(--line);margin:10px 0}
+.bk-note .row{margin-top:8px}
+.bk-src{display:grid;gap:8px}
+.bk-src .chip{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-height:56px;padding:10px 14px;text-align:left;white-space:normal;width:100%}
+.bk-src .chip small{font-weight:600;opacity:.85}
+.bk-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px;max-height:42vh;overflow:auto;margin:10px 0 4px;padding:2px}
+.bk-it{display:flex;align-items:center;gap:10px;min-height:48px;padding:6px 12px;border:1.5px solid var(--line);border-radius:12px;background:var(--card);font-weight:700;cursor:pointer}
+.bk-it input{width:22px;height:22px;flex:none;accent-color:var(--main)}
+.bk-it:has(input:checked){border-color:var(--main);background:var(--soft)}

@@ -151,6 +151,11 @@ var DB = {
     S.round = { y: y, at: at };
     return (DB.R ? DB.R.setRound(S.round) : Promise.resolve()).then(function () { return n; });
   },
+  /** 기기 지우기(관리자): 잘못 넣은 중복 기기를 장부에서 없앤다. 사진·이력도 함께 지워진다(commit 이 처리).
+      수리 요청 기록(reqs)은 수리 요청 쪽 자료라 그대로 남고, 반납이 끝난 대여 기록도 남는다 */
+  delDev: function (id) {
+    delete S.devs[id]; delete S.logs[id]; delete S.photos.dev[id]; if (S.apv.pv) delete S.apv.pv[id];
+  },
   dropSub: function (id) { delete S.subs[id]; delete S.photos.sub[id]; return Promise.resolve(); },
   saveLoan: function (id, patch) { var l = S.loans[id] || (S.loans[id] = { id: id, at: nowMs() }); Object.keys(patch).forEach(function (k) { if (patch[k] === '' || patch[k] == null) delete l[k]; else l[k] = patch[k]; }); return Promise.resolve(); },
   /** 토너·노트북 대여 신청(선생님) */
@@ -373,14 +378,29 @@ function openType(t, f) {
   md.el.querySelectorAll('[data-f]').forEach(function (b) { b.onclick = function () { md.close(); openType(t, b.dataset.f); }; });
   md.el.querySelectorAll('[data-dev]').forEach(function (x) { x.onclick = function () { md.close(); S.back = function () { openType(t, f); }; openDev(x.dataset.dev); }; });
 }
+/** 기기 지우기 확인창. 빌려준 노트북·수리 중인 기기는 먼저 알려 준다. 지우면 after() 를 부른다 */
+function askDelDev(id, after) {
+  var d = S.devs[id]; if (!d) return;
+  var lent = Object.keys(S.loans).some(function (k) { var l = S.loans[k]; return l.dev === id && !l.to; });
+  if (lent) { toast('빌려준 노트북이에요. 먼저 반납 처리를 해 주세요', 3500); return; }
+  var fixing = repOpenFor(id).length, sub = Object.keys(S.subs).filter(function (k) { return S.subs[k].dev === id; });
+  ask('이 기기를 장부에서 지울까요?', '<b>' + esc(d.loc || '') + ' · ' + esc(devName(d)) + (d.seat ? ' (' + esc(d.seat) + ')' : '') + '</b><br>' + esc([d.mk, d.md, d.yr ? d.yr + '년' : ''].filter(Boolean).join(' ') || '정보 없음') +
+    '<br><br>잘못 넣은 기기나 겹치는 기기를 없앨 때만 써요. 사진과 이력도 함께 지워지고 <b>되돌릴 수 없어요.</b> 버리는 기기는 지우지 말고 [상태 바꾸기]에서 불용으로 바꿔 주세요.' +
+    (fixing ? '<br><br>⚠️ 진행 중인 수리 요청이 ' + fixing + '건 있어요. 요청은 수리 요청 화면에 그대로 남아요.' : '') + (sub.length ? '<br><br>⚠️ 선생님이 낸 확인 제출 ' + sub.length + '건도 함께 지워져요.' : ''), { ok: '지우기', danger: true }).then(function (v) {
+    if (!v) return;
+    sub.forEach(function (k) { DB.dropSub(k); });
+    DB.delDev(id); toast('장부에서 지웠어요'); if (after) after(); render();
+  });
+}
 function openRoom(n) {
   var p = S.places.filter(function (x) { return x.n === n; })[0] || {}, ds = roomDevs(n);
   var md = openModal('<h3>' + esc(n) + ' <small class="muted">' + ds.length + '대</small></h3>' +
     (S.admin && S.apv.ap[n] ? '<p class="hint">AP 번호 ' + esc(S.apv.ap[n]) + ' <span class="tag">관리자만 보임</span></p>' : '') +
-    (ds.length ? '<div class="dvs">' + ds.map(function (d) { return devRow(d); }).join('') + '</div>' : '<div class="empty"><b>📦</b>등록된 기기가 없어요</div>') +
-    (S.admin ? '<div class="row end"><button type="button" class="btn main" id="rShoot">📷 이 교실 기기 확인하기</button></div>' : '<p class="hint">기기를 누르면 대신 확인하거나 수리를 신청할 수 있어요.</p>'), { wide: true });
+    (ds.length ? '<div class="dvs">' + ds.map(function (d) { return S.admin ? '<div class="dv-del">' + devRow(d) + '<button type="button" class="btn sm ghost" data-del="' + d.id + '" aria-label="' + esc(devName(d)) + ' 지우기">🗑️</button></div>' : devRow(d); }).join('') + '</div>' : '<div class="empty"><b>📦</b>등록된 기기가 없어요</div>') +
+    (S.admin ? '<p class="hint">🗑️ 는 잘못 넣은 기기·겹치는 기기를 장부에서 지워요.</p><div class="row end"><button type="button" class="btn main" id="rShoot">📷 이 교실 기기 확인하기</button></div>' : '<p class="hint">기기를 누르면 대신 확인하거나 수리를 신청할 수 있어요.</p>'), { wide: true });
   /* 기기 카드를 열 땐 이 창을 닫고, 카드를 닫으면 교실 목록을 새로 그려 다시 연다(고친 내용이 바로 보이게) */
   md.el.querySelectorAll('[data-dev]').forEach(function (x) { x.onclick = function () { md.close(); S.back = function () { openRoom(n); }; openDev(x.dataset.dev); }; });
+  md.el.querySelectorAll('[data-del]').forEach(function (x) { x.onclick = function () { askDelDev(x.dataset.del, function () { md.close(); openRoom(n); }); }; });
   var rs = md.el.querySelector('#rShoot'); if (rs) rs.onclick = function () { md.close(); S.room = n; go('shoot'); };
 }
 
@@ -480,7 +500,12 @@ function openShoot(id) {
     var f = md.el.querySelector('#shotForm'), t = cur.t || 'pc', makers = makersOf(t), custom = cur.mk && makers.indexOf(cur.mk) < 0;
     var Y = new Date().getFullYear(), years = ''; for (var y = Y; y >= 2008; y--) years += '<option value="' + y + '"' + (Number(cur.yr) === y ? ' selected' : '') + '>' + y + '년</option>';
     var cands = sameCands(t, S.room, id);
-    f.innerHTML = (cur.same ? '<div class="note good">「' + esc(cur.same) + '」와 같은 값으로 채웠어요. 사진 없이 그대로 제출해도 돼요.</div>' : readOk ? '<div class="note good">사진에서 읽은 값이에요. 틀린 곳만 고쳐 주세요.</div>' : '') +
+    /* 새 기기를 넣으려는데 목록에 아직 확인 안 한 같은 종류 기기가 있으면 먼저 알려 준다 — 있던 기기를 또 추가해 겹치는 일이 많았다(2026-12-30) */
+    var subbed = {}; Object.keys(S.subs).forEach(function (k) { if (S.subs[k].dev) subbed[S.subs[k].dev] = 1; });
+    var dup = isNew ? roomDevs(S.room).filter(function (x) { return x.t === t && x.st === 'unk' && !subbed[x.id]; }) : [];
+    f.innerHTML = (dup.length ? '<div class="note warn" style="margin-bottom:10px"><b>⚠️ 목록에 아직 확인 안 한 ' + esc(TYPES[t].l) + ' ' + dup.length + '대가 있어요.</b><br>그 기기라면 새로 추가하지 말고 아래 단추로 확인해 주세요. 목록에 없는 기기일 때만 계속 적어 주세요.<div class="row" style="margin-top:8px">' +
+        dup.slice(0, 4).map(function (x) { return '<button type="button" class="btn sm" data-usedev="' + x.id + '">✅ ' + esc(devName(x) + (x.seat ? ' · ' + x.seat : '')) + ' 확인하기</button>'; }).join('') + '</div></div>' : '') +
+      (cur.same ? '<div class="note good">「' + esc(cur.same) + '」와 같은 값으로 채웠어요. 사진 없이 그대로 제출해도 돼요.</div>' : readOk ? '<div class="note good">사진에서 읽은 값이에요. 틀린 곳만 고쳐 주세요.</div>' : '') +
       /* 종류: 새 기기는 고르고, 있던 기기는 조사 때 잘못 적힌 경우에만 고친다(예: 모니터로 적힌 일체형 컴퓨터) */
       '<div class="fld"><label for="fT">종류' + (isNew ? '' : ' <small class="muted">다르게 적혀 있으면 고쳐 주세요</small>') + '</label><select id="fT">' + TYPE_ORDER.map(function (k) { return '<option value="' + k + '"' + (k === t ? ' selected' : '') + '>' + TYPES[k].i + ' ' + TYPES[k].l + (!isNew && k === d.t ? ' (지금)' : '') + '</option>'; }).join('') + '</select></div>' +
       (cands.length ? '<div class="fld same"><label for="fSame">📋 같은 제품이 이 실에 있으면 고르기 <small class="muted">사진을 안 찍어도 돼요</small></label><select id="fSame"><option value="">— 고르지 않음 —</option>' +
@@ -504,6 +529,7 @@ function openShoot(id) {
         form(); if (b.dataset.mk === '*' && cur.mk) md.el.querySelector('#fMkX').focus();
       };
     });
+    f.querySelectorAll('[data-usedev]').forEach(function (b) { b.onclick = function () { md.close(); openShoot(b.dataset.usedev); }; });
     f.querySelector('#fT').onchange = function () { keep(); cur.t = this.value; if (makersOf(cur.t).indexOf(cur.mk) < 0) cur.mk = ''; cur.same = ''; cur.sameI = null; form(); };
     /* 같은 제품 고르기: 제조사·모델·연식만 따라 넣는다. 시리얼은 기기마다 다르므로 건드리지 않는다 */
     if (cands.length) f.querySelector('#fSame').onchange = function () {
@@ -568,7 +594,7 @@ function showDev(id) {
       '<h4>이력</h4>' + ((S.logs[id] || []).length ? '<ul class="tl">' + S.logs[id].slice().sort(function (a, b) { return b.at - a.at; }).map(function (g) { return '<li><div class="tl-h"><b>' + (LOG_ACT[g.a] || g.a) + '</b><small>' + fmtFull(g.at) + ' · ' + esc(g.who) + '</small></div>' + (g.t ? '<div class="tl-t">' + esc(g.t) + '</div>' : '') + '</li>'; }).join('') + '</ul>' : '<p class="muted">이력이 없어요</p>') +
     '</div></div>' +
     '<div class="d-act">' + (S.admin
-      ? '<button type="button" class="btn main" data-a="edit">✏️ 고치기</button><button type="button" class="btn" data-a="move">🚚 위치 옮기기</button><button type="button" class="btn" data-a="st">상태 바꾸기</button>'
+      ? '<button type="button" class="btn main" data-a="edit">✏️ 고치기</button><button type="button" class="btn" data-a="move">🚚 위치 옮기기</button><button type="button" class="btn" data-a="st">상태 바꾸기</button><button type="button" class="btn ghost" data-a="del">🗑️ 지우기</button>'
       : (d.loc ? '<button type="button" class="btn main" data-a="shoot">✅ 확인·정보 적기</button><button type="button" class="btn" data-a="rep">🔧 수리 신청</button>' : '<span class="muted">대여는 💼 노트북에서 신청해요</span>')) + '</div>',
     { wide: true, onClose: function () { if (!leaving && S.back) { var f = S.back; S.back = null; f(); } } });
   loadPhotos(md.el);
@@ -579,6 +605,7 @@ function showDev(id) {
   A('edit', function () { md.close(); editDev(id); });
   A('move', function () { md.close(); moveDev(id); });
   A('st', function () { md.close(); setStat(id); });
+  A('del', function () { askDelDev(id, function () { var b = S.back; S.back = null; md.close(); if (b) b(); }); });
 }
 function editDev(id) {
   var d = S.devs[id];

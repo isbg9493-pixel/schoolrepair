@@ -209,7 +209,9 @@
           var rec = cur[k] ? strip(cur[k]) : null, a = rec ? canon(rec) : null, b = sn[k] === undefined ? null : sn[k];
           if (a === b) return;
           up[name + '/' + k] = rec; undo.push([name, k, b]);
-          if (a === null) { delete sn[k]; if (name === 'subs') { up['sph/' + k] = null; up['sphx/' + k] = null; } } else sn[k] = a;
+          if (a === null) { delete sn[k]; if (name === 'subs') { up['sph/' + k] = null; up['sphx/' + k] = null; }
+            if (name === 'devs') { up['dph/' + k] = null; up['dphx/' + k] = null; up['dlogs/' + k] = null; } }   // 기기를 지우면 사진·이력도 함께
+          else sn[k] = a;
         });
       });
       [['places', placesOut], ['life', lifeOut], ['apv', apvOut]].forEach(function (x) {

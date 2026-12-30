@@ -213,3 +213,7 @@ a.btn.sm{text-decoration:none}
 @media (prefers-color-scheme:dark){.dp-late{background:#4a1c1c;color:#ffc9c9}}
 
 .guide-l{text-align:right;margin:2px 4px 0}
+
+/* 관리자 실 목록: 줄 옆 지우기 단추 */
+.dv-del{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:center}
+.dv-del>.btn{min-width:44px;min-height:44px;padding:8px}

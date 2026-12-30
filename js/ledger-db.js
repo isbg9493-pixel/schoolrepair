@@ -126,6 +126,16 @@
         return FB.update('', up).then(function () { notify(S.cfg && S.cfg.gas, id, 'new'); return { id: id, no: no }; });
       });
     },
+    /** '여기 있어요'만 확인(선생님): 값·사진이 없으면 정보담당이 볼 것이 없으므로 바로 확인됨으로 바꾼다.
+        규칙이 미확인 → 확인됨 한 방향만 허용한다(st·up 두 칸 + 이력 한 줄) */
+    confirmDev: function (id, who, at) {
+      var up = {}; up['devs/' + id + '/st'] = 'ok'; up['devs/' + id + '/up'] = at;
+      up['dlogs/' + id + '/' + FB.key('ldg/dlogs/' + id)] = { at: at, who: who, a: 'sub', t: '여기 있어요 확인' };
+      return FB.update('ldg', up);
+    },
+    /** 내가 낸 제출 고치기(값·종류만. 사진은 그대로) / 취소(사진까지 지움) */
+    editSub: function (s) { var up = {}; up['subs/' + s.id + '/t'] = s.t; up['subs/' + s.id + '/v'] = s.v && Object.keys(s.v).length ? s.v : null; return FB.update('ldg', up); },
+    cancelSub: function (id) { var up = {}; up['subs/' + id] = null; up['sph/' + id] = null; up['sphx/' + id] = null; return FB.update('ldg', up); },
     photo: function (kind, id) { return FB.get('ldg/' + (kind === 'dev' ? 'dph' : 'sph') + '/' + id).then(function (v) { if (v && v.d) { if (!(S.photos[kind][id] || []).length) S.photos[kind][id] = [v.d]; return v.d; } return null; }, function () { return null; }); },
     /** 사진 전부(첫 장 + 덧붙인 장). n 이 1이면 덧붙인 장은 읽지 않는다 */
     photosAll: function (kind, id, n) {

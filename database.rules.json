@@ -249,7 +249,8 @@
             ".validate": "newData.isString() && newData.val().matches(/^(pc|nb|monitor|tv|board|proj|print|copier|etc)$/)"
           },
           "st": {
-            ".validate": "newData.isString() && newData.val().matches(/^(unk|ok|keep|cand|gone)$/)"
+            ".validate": "newData.isString() && newData.val().matches(/^(unk|ok|keep|cand|gone)$/)",
+            ".write": "auth != null && data.val() === 'unk' && newData.val() === 'ok'"
           },
           "loc": {
             ".validate": "newData.isString() && newData.val().length <= 30"
@@ -300,7 +301,8 @@
             ".validate": "newData.isNumber()"
           },
           "up": {
-            ".validate": "newData.isNumber()"
+            ".validate": "newData.isNumber()",
+            ".write": "auth != null && newData.isNumber() && data.parent().child('st').val() === 'unk'"
           },
           "$other": {
             ".validate": false
@@ -453,7 +455,7 @@
       "subs": {
         ".read": "auth != null",
         "$id": {
-          ".write": "auth != null && !data.exists() && newData.child('by').val() === auth.uid",
+          ".write": "auth != null && ((!data.exists() && newData.child('by').val() === auth.uid) || (data.child('by').val() === auth.uid && (!newData.exists() || (newData.child('by').val() === auth.uid && newData.child('at').val() === data.child('at').val() && newData.child('loc').val() === data.child('loc').val() && newData.child('dev').val() === data.child('dev').val()))))",
           ".validate": "newData.hasChildren(['loc', 't', 'who', 'by', 'at'])",
           "dev": {
             ".validate": "newData.isString() && newData.val().length <= 24"
@@ -510,7 +512,7 @@
       "sph": {
         "$id": {
           ".read": "auth != null",
-          ".write": "auth != null && !data.exists() && newData.parent().parent().child('subs/' + $id + '/by').val() === auth.uid",
+          ".write": "(auth != null && !data.exists() && newData.parent().parent().child('subs/' + $id + '/by').val() === auth.uid) || (auth != null && data.exists() && !newData.exists() && root.child('ldg/subs/' + $id + '/by').val() === auth.uid)",
           ".validate": "newData.hasChildren(['d', 'at'])",
           "d": {
             ".validate": "newData.isString() && newData.val().beginsWith('data:image/jpeg;base64,') && newData.val().length <= 700000"
@@ -526,7 +528,7 @@
       "sphx": {
         "$id": {
           ".read": "auth != null",
-          ".write": "auth != null && !data.exists() && newData.parent().parent().child('subs/' + $id + '/by').val() === auth.uid",
+          ".write": "(auth != null && !data.exists() && newData.parent().parent().child('subs/' + $id + '/by').val() === auth.uid) || (auth != null && data.exists() && !newData.exists() && root.child('ldg/subs/' + $id + '/by').val() === auth.uid)",
           "$k": {
             ".validate": "$k.matches(/^p[1-3]$/) && newData.hasChildren(['d', 'at'])",
             "d": {
@@ -622,6 +624,9 @@
         ".read": true
       },
       "r20261229b": {
+        ".read": true
+      },
+      "r20261230a": {
         ".read": true
       }
     }

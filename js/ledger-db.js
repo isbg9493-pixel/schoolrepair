@@ -8,10 +8,11 @@
  *   ldg/places           실 목록(배열) [{n, g, seats?:[직책…]}]
  *   ldg/life/{종류}       내용연수 표  {y, ok?, src?}
  *   ldg/apv              관리자만 읽음 {ap:{실 이름:AP 번호}, pv:{기기 id:프라이버시아이}}
- *   ldg/loans/{id}       노트북 대여  {who, mk?, from?, to?, dev?, memo?, by?, at}
+ *   ldg/loans/{id}       노트북 대여  {who, mk?, from?, to?, dev?, memo?, by?, at, rq?(대여 서명 id), bq?(반납 서명 id), kq?(계속 대여 서명 id), kd?(계속 대여 확인일), ini?(초기화 확인)}
+ *   ldg/sig/{id}         서명        {d:'data:image/png…', at, by}   ← 본인(by)과 관리자만 읽는다. id = 신청(ureqs) id 또는 관리자가 바로 받은 서명 id
  *   ldg/subs/{id}        선생님 제출  {dev?, loc, t, seat?, v:{mk,md,sn,yr,memo}, ph?, who, by, at}  → 관리자가 반영하면 지운다
  *   ldg/sph/{id}         제출 사진    {d, at}            첫 장. 둘째 장부터는 ldg/sphx/{id}/p1~p3 (기기 사진도 dph + dphx 로 같은 모양)
- *   ldg/ureqs/{id}       토너·대여 신청 {k:'toner'|'loan', dev?, loc?, t, txt?, qty?, md?, from?, to?, nbm?, who, by, at, st, res?}
+ *   ldg/ureqs/{id}       토너·대여 신청 {k:'toner'|'loan'|'back'|'keep', ln?(대여 id), ini?, sg?(서명 있음), dev?, loc?, t, txt?, qty?, md?, from?, to?, nbm?, who, by, at, st, res?}
  *   reqs/{id}.did        수리요청에 붙는 기기 번호(수리 신청은 기존 수리요청 앱에 그대로 접수한다)
  *   라벨 사진 글자 읽기는 FB.ai(Gemini, fb.js) — config.js 의 APP_CHECK_KEY 가 있을 때만
  *
@@ -109,7 +110,20 @@
         delete S.subs[s.id]; delete S.photos.sub[s.id]; throw e;
       });
     },
-    addReq: function (r) { return FB.set('ldg/ureqs/' + r.id, strip(r)).then(function () { return r.id; }); },
+    addReq: function (r, sig) {
+      if (!sig) return FB.set('ldg/ureqs/' + r.id, strip(r)).then(function () { return r.id; });
+      var up = {}; up['ureqs/' + r.id] = strip(r); up['sig/' + r.id] = { d: sig, at: r.at, by: FB.uid };
+      return FB.update('ldg', up).then(function () { return r.id; }, function (e) {
+        /* 새 규칙(서명)이 게시 전이면 통째로 거절된다 → 대여 신청은 서명 없이 한 번 더 보낸다(신청 자체는 살린다).
+           반납·계속 대여 신청은 새 규칙이 있어야 하므로 그대로 실패를 알린다 */
+        if (r.k !== 'loan') throw e;
+        delete r.sg; delete S.sigs[r.id];
+        return FB.set('ldg/ureqs/' + r.id, strip(r)).then(function () { toast('서명은 저장되지 않았어요(규칙 게시 전)', 4000); return r.id; });
+      });
+    },
+    /** 서명 한 장. 규칙이 본인·관리자가 아니면 거절한다 → null */
+    sig: function (id) { return FB.get('ldg/sig/' + id).then(function (v) { if (v && v.d) { S.sigs[id] = v.d; return v.d; } return null; }, function () { return null; }); },
+    putSig: function (id, d) { return FB.set('ldg/sig/' + id, { d: d, at: FB.now(), by: FB.uid }); },
     cancelReq: function (id) { return FB.set('ldg/ureqs/' + id + '/st', 'cancel'); },
     /** 수리요청 앱과 같은 방법으로 접수: 접수번호(seq) → reqs·logs 한 번에 → 텔레그램 알림. 기기 번호(did)와 기기 이력만 더한다 */
     addRep: function (q) {

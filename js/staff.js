@@ -18,7 +18,7 @@
  */
 'use strict';
 
-var RULES_VER = 'r20261230a';     // database.rules.json 맨 끝 _rv 와 같은 글자 (규칙을 바꾸면 둘 다 올린다)
+var RULES_VER = 'r20261231a';     // database.rules.json 맨 끝 _rv 와 같은 글자 (규칙을 바꾸면 둘 다 올린다)
 var S = {
   cfg: cfgOf(null), cfgRaw: null, reqs: {}, loaded: false,
   admin: false,        // 관리자 PIN 으로 들어왔나(⚙️ 설정·삭제·가져오기). 규칙도 같은 기준으로 막는다

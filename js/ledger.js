@@ -839,7 +839,7 @@ function drawNbMine(m) {
   free.forEach(function (d) { var k = nbModel(d); if (!by[k]) { by[k] = 0; order.push(k); } by[k]++; });
   var myReq = reqList(function (r) { return isMine(r) && (r.k === 'loan' || r.k === 'back' || r.k === 'keep'); });
   var todo = myReq.filter(function (r) { return r.st === 'ok'; });
-  var myLoan = Object.keys(S.loans).map(function (k) { return S.loans[k]; }).filter(mineLoan);
+  var myLoan = Object.keys(S.loans).map(function (k) { return S.loans[k]; }).filter(mineLoan), nOld = oldLoans().length;
   var waiting = {}; myReq.forEach(function (r) { if (reqOpen(r) && r.k === 'loan') waiting[r.nbm || ''] = 1; });
   var WAIT = { back: { 'new': '반납 승인 대기', sg: '서명 완료 · 돌려주세요' }, keep: { 'new': '계속 대여 승인 대기', sg: '계속 대여 서명 완료' } };
   m.innerHTML = (todo.length ? '<section class="card sg-todo"><h2 class="h2">✍️ 서명해 주세요 <small>' + todo.length + '건</small></h2><p class="hint">정보담당이 승인했어요. 서명하면 다음 순서로 넘어가요.</p><div class="dvs">' + todo.map(function (r) { return reqRow(r, false); }).join('') + '</div></section>' : '') +
@@ -849,6 +849,7 @@ function drawNbMine(m) {
         (p ? (p.st === 'ok' ? '<button type="button" class="btn sm main" data-rsign="' + p.id + '">✍️ 서명하기</button>' : '<span class="dp dp-sub">' + WAIT[p.k][p.st] + '</span>')
           : '<button type="button" class="btn sm main" data-bk="' + l.id + '">반납 신청</button><button type="button" class="btn sm" data-kp="' + l.id + '">계속 대여</button>') + '</span></div>';
     }).join('') + '</div><p class="hint">반납은 [반납 신청] → 정보담당 승인 → 서명 → 노트북 돌려주기 순서예요. 돌려주기 전에 <b>개인 파일을 지우고 윈도우 비밀번호를 없애 주세요.</b> 더 쓰려면 [계속 대여]예요.</p></section>' : '') +
+    (nOld ? '<section class="card"><h2 class="h2">' + (myLoan.length ? '빌린 노트북이 더 있나요?' : '이미 빌려 쓰는 노트북이 있나요?') + '</h2><p class="hint">예전에 빌려 간 노트북은 여기서 찾아 반납이나 계속 대여를 신청해요.</p><div class="row end"><button type="button" class="btn' + (myLoan.length ? '' : ' main') + '" id="findLoan">🔎 내 대여 찾기</button></div></section>' : '') +
     '<section class="card"><h2 class="h2">빌릴 수 있는 노트북 <small>' + free.length + '대</small></h2><p class="hint">신청 → 정보담당 승인 → 서명 → 노트북 받기 순서예요. 받는 곳·반납하는 곳은 5학년 1반 캐비넷이에요.</p>' +
     (order.length ? '<div class="dvs">' + order.map(function (k) {
       return '<div class="dv shoot"><span class="dv-i" aria-hidden="true">💼</span><span class="dv-m"><b>' + esc(k) + '</b><small>' + by[k] + '대 남음</small></span><span class="dv-r">' +
@@ -858,6 +859,7 @@ function drawNbMine(m) {
   m.querySelectorAll('[data-loan]').forEach(function (b) { b.onclick = function () { openLoanReq(b.dataset.loan); }; });
   m.querySelectorAll('[data-bk]').forEach(function (b) { b.onclick = function () { openBackReq(S.loans[b.dataset.bk]); }; });
   m.querySelectorAll('[data-kp]').forEach(function (b) { b.onclick = function () { openKeepReq(S.loans[b.dataset.kp]); }; });
+  if ($('findLoan')) $('findLoan').onclick = openFindLoan;
   bindCancel(m);
 }
 /** 대여 한 건의 날짜 계산: 며칠째인지, 반납 예정일(메모의 '반납 예정 YYYY-MM-DD')이 지났는지 */
@@ -986,7 +988,32 @@ function sameName(a, b) {
   var n = function (x) { return String(x || '').replace(/\s+/g, '').toLowerCase(); };
   a = n(a); b = n(b); return b.length >= 2 && a.indexOf(b) >= 0;
 }
-function mineLoan(l) { return !!l && !l.to && (l.by === DB.uid || (!!S.me && sameName(l.who, S.me.name))); }
+function mineLoan(l) {
+  return !!l && !l.to && (l.by === DB.uid || (!!S.me && sameName(l.who, S.me.name)) ||
+    reqList(function (r) { return isMine(r) && r.ln === l.id && r.st !== 'cancel' && r.st !== 'no'; }).length > 0);
+}
+/** 예전 대여(앱을 쓰기 전에 빌려 가서 누구 기기인지 번호가 없는 것) 가운데 아직 내 것으로 잡히지 않은 것.
+    처음에는 장부의 '빌린 사람'이 성함과 다르게 적혀 있을 수 있어서, 선생님이 직접 골라 반납·계속 대여를 신청할 수 있게 한다.
+    앱으로 빌린 대여에는 by 가 있으므로 시간이 지나면 이 목록은 저절로 비어 간다 */
+function oldLoans() {
+  return Object.keys(S.loans).map(function (k) { return S.loans[k]; }).filter(function (l) { return !l.to && !l.by && !mineLoan(l) && !loanReqOpen(l); })
+    .sort(function (a, b) { return nameCmp(a.who, b.who); });
+}
+function openFindLoan() {
+  var ls = oldLoans();
+  var md = openModal('<h3>🔎 내 대여 찾기</h3><p class="hint">예전에 빌려 간 노트북이에요. <b>내 것</b>을 누르면 반납이나 계속 대여를 신청할 수 있어요. 정보담당이 확인하고 승인해요.</p>' +
+    (ls.length ? '<div class="dvs">' + ls.map(function (l) { var d = S.devs[l.dev]; return '<button type="button" class="dv" data-fl="' + l.id + '"><span class="dv-i" aria-hidden="true">💼</span><span class="dv-m"><b>' + esc(l.who) + '</b><small>' + esc([nbName(d), l.from ? l.from + '부터' : ''].filter(Boolean).join(' · ')) + '</small></span></button>'; }).join('') + '</div>'
+      : '<div class="empty"><b>📭</b>남아 있는 예전 대여가 없어요</div>'));
+  md.el.querySelectorAll('[data-fl]').forEach(function (b) {
+    b.onclick = function () {
+      var l = S.loans[b.dataset.fl]; md.close();
+      var m2 = openModal('<h3>💼 ' + esc(l.who) + '</h3><p class="hint">' + esc(nbName(S.devs[l.dev])) + (l.from ? ' · ' + esc(l.from) + '부터' : '') + '<br>내가 빌린 노트북이 맞으면 골라 주세요.</p>' +
+        '<div class="acts"><button type="button" class="btn main" data-a="back">↩️ 반납 신청</button><button type="button" class="btn" data-a="keep">🔁 계속 대여 신청</button></div>');
+      m2.el.querySelector('[data-a=back]').onclick = function () { m2.close(); openBackReq(l); };
+      m2.el.querySelector('[data-a=keep]').onclick = function () { m2.close(); openKeepReq(l); };
+    };
+  });
+}
 /** 이 대여에 걸려 있는 처리 전 반납·계속 대여 신청 */
 function loanReqOpen(l, kind) { return reqList(function (r) { return r.ln === l.id && reqOpen(r) && (kind ? r.k === kind : (r.k === 'back' || r.k === 'keep')); })[0] || null; }
 function nbName(d) { return d ? (d.no ? d.no + '번 · ' : '') + nbModel(d) : '노트북'; }

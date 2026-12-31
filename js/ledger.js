@@ -171,12 +171,15 @@ var DB = {
   },
   dropSub: function (id) { delete S.subs[id]; delete S.photos.sub[id]; return Promise.resolve(); },
   saveLoan: function (id, patch) { var l = S.loans[id] || (S.loans[id] = { id: id, at: nowMs() }); Object.keys(patch).forEach(function (k) { if (patch[k] === '' || patch[k] == null) delete l[k]; else l[k] = patch[k]; }); return Promise.resolve(); },
-  /** 토너·노트북 신청(선생님). sig = 서명 PNG(data URL) — 있으면 신청과 한 번에 저장하고 sg 표시를 단다 */
-  addReq: function (r, sig) {
-    r.id = DB.newId('req'); r.at = nowMs(); r.st = 'new'; r.who = meLabel(); r.by = DB.uid;
-    if (sig) { r.sg = true; S.sigs[r.id] = sig; }
-    S.reqs[r.id] = r;
-    return DB.R ? DB.R.addReq(r, sig) : Promise.resolve(r.id);
+  /** 토너·노트북 신청(선생님). 서명은 신청 때가 아니라 관리자가 승인한 뒤에 한다(signReq) */
+  addReq: function (r) {
+    r.id = DB.newId('req'); r.at = nowMs(); r.st = 'new'; r.who = meLabel(); r.by = DB.uid; S.reqs[r.id] = r;
+    return DB.R ? DB.R.addReq(r) : Promise.resolve(r.id);
+  },
+  /** 승인된 내 신청에 서명(선생님): 서명 그림을 저장하고 신청을 '서명 완료(sg)'로 넘긴다 — 둘을 한 번에 */
+  signReq: function (id, sig) {
+    var r = S.reqs[id], old = r.st; r.st = 'sg'; S.sigs[id] = sig;
+    return (DB.R ? DB.R.signReq(id, sig) : Promise.resolve()).then(null, function (e) { r.st = old; delete S.sigs[id]; throw e; });
   },
   /** 서명 받아 오기(본인·관리자만 읽힌다) → data URL 또는 null */
   sig: function (id) { return S.sigs[id] ? Promise.resolve(S.sigs[id]) : DB.R ? DB.R.sig(id) : Promise.resolve(null); },
@@ -274,16 +277,19 @@ function render() {
   $('btnRole').textContent = S.admin ? '선생님 화면' : '👑 관리자';
   $('who').textContent = S.admin ? '👑 관리자 — 고치기·반영·신청 처리' : S.me ? S.me.name + ' 선생님' : '정보화기기';
   if (S.state !== 'ok') { nav.classList.add('hidden'); drawState(m); return; }
-  if (S.isAdmin) DB.commit();   // 관리자가 고친 것을 서버에 쓴다(바뀐 것만)
+  if (S.isAdmin) { settleKeeps(); DB.commit(); }   // 관리자가 고친 것을 서버에 쓴다(바뀐 것만). 서명이 끝난 계속 대여는 그 전에 마무리한다
   /* 학년도가 바뀌면 반·맡은 실도 바뀌므로 설정을 한 번 다시 확인받는다(예전 값은 채워 둔다) */
   var newYear = !!(S.me && S.round && S.me.ry !== S.round.y);
   var setup = !S.admin && (!S.me || S.editMe || newYear), tabs = S.admin ? TABS_A : TABS_T;
   if (!tabs.some(function (t) { return t[0] === S.tab; }) && !(S.admin && S.tab === 'shoot' && S.room)) S.tab = S.admin && S.tab === 'shoot' ? 'rooms' : tabs[0][0];
-  var nA = Object.keys(S.subs).length + reqList(function (r) { return r.st === 'new'; }).length;
-  var nT = reqList(function (r) { return isMine(r) && r.st === 'new'; }).length + S.reps.filter(function (r) { return isMine(r) && REP_OPEN.indexOf(r.st) >= 0; }).length;
+  /* 관리자가 할 일 = 승인 대기(new) + 서명이 끝나 건네주기·받기를 기다리는 것(sg). 서명 대기(ok)는 선생님 차례라 세지 않는다 */
+  var mineTodo = function (r) { return r.st === 'new' || r.st === 'sg'; };
+  var nA = Object.keys(S.subs).length + reqList(mineTodo).length, nNb = reqList(function (r) { return r.k !== 'toner' && mineTodo(r); }).length;
+  var nSign = S.admin || !S.me ? 0 : reqList(function (r) { return isMine(r) && r.st === 'ok'; }).length;   // 선생님: 승인돼서 서명할 것
+  var nT = reqList(function (r) { return isMine(r) && reqOpen(r); }).length + S.reps.filter(function (r) { return isMine(r) && REP_OPEN.indexOf(r.st) >= 0; }).length;
   nav.classList.toggle('hidden', setup);
   $('tabsIn').innerHTML = tabs.map(function (t) {
-    var n = t[0] === 'admin' ? nA : t[0] === 'reqs' ? nT : 0;
+    var n = t[0] === 'admin' ? nA : t[0] === 'reqs' ? nT : t[0] === 'nb' ? (S.admin ? nNb : nSign) : 0;
     return '<button type="button" data-tab="' + t[0] + '" class="' + (t[0] === S.tab ? 'on' : '') + '">' + t[1] + (n ? '<span class="n">' + n + '</span>' : '') + '</button>';
   }).join('');
   nav.querySelectorAll('button').forEach(function (b) { b.onclick = function () { go(b.dataset.tab); }; });
@@ -292,6 +298,11 @@ function render() {
   ({ mine: drawMine, reqs: drawReqs, home: drawHome, rooms: drawRooms, shoot: drawShoot, nb: drawNb, admin: drawAdmin })[S.tab](m);
   if (S.tab !== 'mine') bindDevs(m); else m.querySelectorAll('.dv-open[data-dev]').forEach(function (b) { b.onclick = function () { openDev(b.dataset.dev); }; });
   loadPhotos(m);
+  /* ✍️ 서명 알림: 승인된 신청이 있으면 어느 탭에서든 맨 위에 띠를 보여 준다(휴대폰 알림은 보낼 수 없어서 화면을 열었을 때 눈에 띄게) */
+  if (nSign && S.tab !== 'nb') {
+    m.insertAdjacentHTML('afterbegin', '<button type="button" class="sg-alert" id="sgAlert">✍️ 서명할 것이 ' + nSign + '건 있어요<small>눌러서 서명하기</small></button>');
+    $('sgAlert').onclick = function () { go('nb'); };
+  }
 }
 /** 서버 값이 바뀌어서 다시 그릴 때: 무언가 적고 있으면 끝날 때까지 기다린다(적던 글·커서 보호) */
 var _rt = 0;
@@ -813,27 +824,32 @@ function setStat(id) {
 }
 
 /* ────────────── 💼 노트북 ────────────── */
+/** 승인해서 한 사람 몫으로 맡아 둔 노트북(서명·건네주기 전) → {기기 id: 신청} */
+function nbHeld() { var h = {}; reqList(function (r) { return r.k === 'loan' && (r.st === 'ok' || r.st === 'sg') && r.dev; }).forEach(function (r) { h[r.dev] = r; }); return h; }
 function nbFree() {
-  var used = {}; Object.keys(S.loans).forEach(function (k) { var x = S.loans[k]; if (x.dev && !x.to) used[x.dev] = 1; });
-  return all().filter(function (d) { return d.t === 'nb' && alive(d) && !used[d.id] && !d.fix && d.st !== 'cand'; }).sort(function (a, b) { return (a.no || 0) - (b.no || 0); });
+  var used = {}, held = nbHeld(); Object.keys(S.loans).forEach(function (k) { var x = S.loans[k]; if (x.dev && !x.to) used[x.dev] = 1; });
+  return all().filter(function (d) { return d.t === 'nb' && alive(d) && !used[d.id] && !held[d.id] && !d.fix && d.st !== 'cand'; }).sort(function (a, b) { return (a.no || 0) - (b.no || 0); });
 }
 function nbModel(d) { return [d.mk, d.md].filter(Boolean).join(' ') || '노트북'; }
 function drawNb(m) { if (S.admin) drawNbAdmin(m); else drawNbMine(m); }
-/** 선생님: 지금 빌릴 수 있는 노트북만(모델별 남은 대수) → 골라서 신청(서명). 번호는 관리자가 정해 준다.
-    내가 빌린 노트북은 [반납 신청]·[계속 대여]를 서명과 함께 보낸다 */
+/** 선생님 💼 노트북: ① 서명할 것(승인된 신청) ② 내가 빌린 노트북(반납·계속 대여 신청) ③ 빌릴 수 있는 노트북(모델별) ④ 내 신청.
+    순서는 신청 → 정보담당 승인 → 서명 → 기기 주고받기. 번호는 승인할 때 정보담당이 정해 준다 */
 function drawNbMine(m) {
   var free = nbFree(), by = {}, order = [];
   free.forEach(function (d) { var k = nbModel(d); if (!by[k]) { by[k] = 0; order.push(k); } by[k]++; });
   var myReq = reqList(function (r) { return isMine(r) && (r.k === 'loan' || r.k === 'back' || r.k === 'keep'); });
+  var todo = myReq.filter(function (r) { return r.st === 'ok'; });
   var myLoan = Object.keys(S.loans).map(function (k) { return S.loans[k]; }).filter(mineLoan);
-  var waiting = {}; myReq.forEach(function (r) { if (r.st === 'new' && r.k === 'loan') waiting[r.nbm || ''] = 1; });
-  m.innerHTML = (myLoan.length ? '<section class="card nb-todo"><h2 class="h2">내가 빌린 노트북</h2><div class="dvs">' + myLoan.map(function (l) {
+  var waiting = {}; myReq.forEach(function (r) { if (reqOpen(r) && r.k === 'loan') waiting[r.nbm || ''] = 1; });
+  var WAIT = { back: { 'new': '반납 승인 대기', sg: '서명 완료 · 돌려주세요' }, keep: { 'new': '계속 대여 승인 대기', sg: '계속 대여 서명 완료' } };
+  m.innerHTML = (todo.length ? '<section class="card sg-todo"><h2 class="h2">✍️ 서명해 주세요 <small>' + todo.length + '건</small></h2><p class="hint">정보담당이 승인했어요. 서명하면 다음 순서로 넘어가요.</p><div class="dvs">' + todo.map(function (r) { return reqRow(r, false); }).join('') + '</div></section>' : '') +
+    (myLoan.length ? '<section class="card"><h2 class="h2">내가 빌린 노트북</h2><div class="dvs">' + myLoan.map(function (l) {
       var d = S.devs[l.dev], x = loanDays(l), p = loanReqOpen(l);
       return '<div class="dv shoot nb-my"><span class="dv-i" aria-hidden="true">💼</span><span class="dv-m"><b>' + esc(nbName(d)) + '</b><small>' + esc([l.from ? l.from + '부터' : '', x.late > 0 ? '반납일이 지났어요' : x.due ? x.due.slice(5).replace('-', '/') + '까지' : ''].filter(Boolean).join(' · ')) + '</small></span><span class="dv-r">' +
-        (p ? '<span class="dp dp-sub">' + (p.k === 'back' ? '반납 신청함' : '계속 대여 신청함') + '</span>'
+        (p ? (p.st === 'ok' ? '<button type="button" class="btn sm main" data-rsign="' + p.id + '">✍️ 서명하기</button>' : '<span class="dp dp-sub">' + WAIT[p.k][p.st] + '</span>')
           : '<button type="button" class="btn sm main" data-bk="' + l.id + '">반납 신청</button><button type="button" class="btn sm" data-kp="' + l.id + '">계속 대여</button>') + '</span></div>';
-    }).join('') + '</div><p class="hint">반납할 때는 <b>개인 파일을 지우고 윈도우 비밀번호를 없앤 뒤</b> [반납 신청]에서 서명해 주세요. 노트북은 5학년 1반 캐비넷에 돌려놓아요. 더 쓰려면 [계속 대여]예요.</p></section>' : '') +
-    '<section class="card"><h2 class="h2">빌릴 수 있는 노트북 <small>' + free.length + '대</small></h2><p class="hint">신청하면 정보담당이 준비해 드려요. 받는 곳·반납하는 곳은 5학년 1반 캐비넷이에요.</p>' +
+    }).join('') + '</div><p class="hint">반납은 [반납 신청] → 정보담당 승인 → 서명 → 노트북 돌려주기 순서예요. 돌려주기 전에 <b>개인 파일을 지우고 윈도우 비밀번호를 없애 주세요.</b> 더 쓰려면 [계속 대여]예요.</p></section>' : '') +
+    '<section class="card"><h2 class="h2">빌릴 수 있는 노트북 <small>' + free.length + '대</small></h2><p class="hint">신청 → 정보담당 승인 → 서명 → 노트북 받기 순서예요. 받는 곳·반납하는 곳은 5학년 1반 캐비넷이에요.</p>' +
     (order.length ? '<div class="dvs">' + order.map(function (k) {
       return '<div class="dv shoot"><span class="dv-i" aria-hidden="true">💼</span><span class="dv-m"><b>' + esc(k) + '</b><small>' + by[k] + '대 남음</small></span><span class="dv-r">' +
         (waiting[k] ? '<span class="dp dp-sub">신청함</span>' : '<button type="button" class="btn sm main" data-loan="' + esc(k) + '">신청</button>') + '</span></div>';
@@ -858,7 +874,7 @@ function drawNbAdmin(m) {
   var outs = open.filter(function (l) { return l.dev && S.devs[l.dev]; }).map(function (l) { return { l: l, d: S.devs[l.dev], x: loanDays(l) }; })
     .sort(function (a, b) { return (b.x.late - a.x.late) || ((a.d.no || 999) - (b.d.no || 999)) || (b.x.n - a.x.n); });   // 늦은 것 먼저, 그다음 번호순(라벨 번호로 찾기 쉽게)
   var fix = nbs.filter(function (d) { return d.fix && !byDev[d.id]; }).length, late = outs.filter(function (o) { return o.x.late > 0; }).length;
-  var rq = reqList(function (r) { return r.k !== 'toner' && r.st === 'new'; });
+  var rq = reqList(function (r) { return r.k !== 'toner' && reqOpen(r); });
   var by = {}, order = []; free.forEach(function (d) { var k = nbModel(d); if (!by[k]) { by[k] = []; order.push(k); } by[k].push(d); });
   var name = function (d) { return (d.no ? d.no + '번 · ' : '') + nbModel(d); };
   m.innerHTML = '<div class="sum four"><div class="sum-b"><span>보유</span><b>' + nbs.length + '</b></div><div class="sum-b' + (late ? ' warn' : '') + '"><span>대여 중' + (late ? ' · 늦음 ' + late : '') + '</span><b>' + (outs.length + loose.length) + '</b></div><div class="sum-b"><span>빌려줄 수 있음</span><b>' + free.length + '</b></div><div class="sum-b"><span>고정 배치</span><b>' + fix + '</b></div></div>' +
@@ -895,24 +911,21 @@ function pickNb(loanId) {
   var md = openModal('<h3>' + esc(l.who) + ' — 어느 노트북인가요?</h3>' + (free.length ? '<div class="chips">' + free.map(function (d) { return '<button type="button" class="chip" data-nb="' + d.id + '">' + (d.no ? d.no + '번 ' : '') + esc(nbModel(d)) + '</button>'; }).join('') + '</div>' : '<div class="empty">남은 노트북이 없어요</div>'));
   md.el.querySelectorAll('[data-nb]').forEach(function (b) { b.onclick = function () { DB.saveLoan(loanId, { dev: b.dataset.nb }); DB.log(b.dataset.nb, 'loan', l.who + (l.from ? ' (' + l.from + '부터)' : '')); md.close(); toast('이었어요'); render(); }; });
 }
-/** 💼 노트북 대여 신청 — 모델을 골라 신청하면 관리자가 한 대를 정해 준다 */
+/** 💼 노트북 대여 신청 — 모델을 골라 신청하면 관리자가 승인하면서 한 대를 정해 준다. 서명은 승인 뒤에 한다 */
 function openLoanReq(model) {
   var md = openModal('<h3>💼 ' + esc(model) + ' 대여 신청</h3><p class="hint">' + esc(meLabel()) + '</p>' +
     '<div class="f2"><div class="fld"><label for="lFrom">언제부터</label><input id="lFrom" type="date" value="' + ymd(new Date()) + '"></div>' +
     '<div class="fld"><label for="lTo">반납 예정 <small class="muted">(선택)</small></label><input id="lTo" type="date"></div></div>' +
     '<div class="fld"><label for="lTxt">어디에 쓰나요? <small class="muted">(선택)</small></label><input id="lTxt" maxlength="100" placeholder="예: 수업 준비, 출장, 재택 연수"></div>' +
-    '<div class="fld"><span class="lbl">서명</span><div id="lSg"></div></div>' +
-    '<p class="hint">반납할 때는 초기화(개인 파일 삭제, 윈도우 비밀번호 없음)해서 돌려주세요. 서명은 본인과 정보담당만 볼 수 있어요.</p>' +
-    '<div class="row end"><button type="button" class="btn main big" id="lOk">서명하고 신청 보내기</button></div>');
-  var pad = signPad(md.el.querySelector('#lSg'));
+    '<p class="hint">정보담당이 승인하면 이 화면에 ✍️ 서명 알림이 떠요. 서명한 뒤 노트북을 받아요.</p>' +
+    '<div class="row end"><button type="button" class="btn main big" id="lOk">신청 보내기</button></div>');
   md.el.querySelector('#lOk').onclick = function () {
     var f = md.el.querySelector('#lFrom').value, t = md.el.querySelector('#lTo').value, txt = md.el.querySelector('#lTxt').value.trim(), btn = this;
     if (!f) { toast('언제부터 쓸지 골라 주세요'); return; }
     if (t && t < f) { toast('반납 예정일이 시작일보다 빨라요'); return; }
-    if (pad.empty()) { toast('서명해 주세요'); return; }
     var r = { k: 'loan', nbm: model, t: model + ' · ' + f + '부터' + (t ? ' ~ ' + t : ''), from: f }; if (t) r.to = t; if (txt) r.txt = txt;
     btn.disabled = true;
-    DB.addReq(r, pad.data()).then(function () { md.close(); toast('대여 신청을 보냈어요'); render(); }, function (e) { delete S.reqs[r.id]; btn.disabled = false; toast('보내지 못했어요. ' + errWhy(e), 4500); });
+    DB.addReq(r).then(function () { md.close(); toast('대여 신청을 보냈어요'); render(); }, function (e) { delete S.reqs[r.id]; btn.disabled = false; toast('보내지 못했어요. ' + errWhy(e), 4500); });
   };
 }
 
@@ -975,58 +988,128 @@ function sameName(a, b) {
 }
 function mineLoan(l) { return !!l && !l.to && (l.by === DB.uid || (!!S.me && sameName(l.who, S.me.name))); }
 /** 이 대여에 걸려 있는 처리 전 반납·계속 대여 신청 */
-function loanReqOpen(l, kind) { return reqList(function (r) { return r.ln === l.id && r.st === 'new' && (kind ? r.k === kind : (r.k === 'back' || r.k === 'keep')); })[0] || null; }
+function loanReqOpen(l, kind) { return reqList(function (r) { return r.ln === l.id && reqOpen(r) && (kind ? r.k === kind : (r.k === 'back' || r.k === 'keep')); })[0] || null; }
 function nbName(d) { return d ? (d.no ? d.no + '번 · ' : '') + nbModel(d) : '노트북'; }
 
-/** 선생님: 반납 신청 — 초기화 두 가지를 확인하고 서명해서 보낸다 */
+/** 선생님: 반납 신청 — 신청만 보낸다. 서명은 정보담당이 승인한 뒤(openSign) */
 function openBackReq(l) {
   var d = S.devs[l.dev];
-  var md = openModal('<h3>↩️ 노트북 반납 신청</h3><p class="hint">' + esc(nbName(d)) + ' · ' + esc(meLabel()) + '</p>' +
-    '<div class="fld"><span class="lbl">초기화 확인</span><div class="cks">' +
-    '<label class="bk-it"><input type="checkbox" id="bI1">개인 파일을 모두 지웠어요</label>' +
-    '<label class="bk-it"><input type="checkbox" id="bI2">윈도우 비밀번호를 없앴어요</label></div></div>' +
-    '<div class="fld"><span class="lbl">서명</span><div id="bSg"></div></div>' +
-    '<p class="hint">신청한 뒤 노트북을 5학년 1반 캐비넷에 돌려놓으면, 정보담당이 확인하고 반납으로 처리해요.</p>' +
-    '<div class="row end"><button type="button" class="btn main big" id="bOk">서명하고 반납 신청</button></div>');
-  var pad = signPad(md.el.querySelector('#bSg'));
-  md.el.querySelector('#bOk').onclick = function () {
-    var btn = this;
-    if (!md.el.querySelector('#bI1').checked || !md.el.querySelector('#bI2').checked) { toast('초기화 두 가지를 확인하고 체크해 주세요'); return; }
-    if (pad.empty()) { toast('서명해 주세요'); return; }
-    var r = { k: 'back', ln: l.id, t: nbName(d) + ' 반납', ini: true }; if (l.dev) r.dev = l.dev;
-    btn.disabled = true;
-    DB.addReq(r, pad.data()).then(function () { md.close(); toast('반납 신청을 보냈어요'); render(); }, function (e) { delete S.reqs[r.id]; delete S.sigs[r.id]; btn.disabled = false; toast('보내지 못했어요. ' + errWhy(e), 4500); });
-  };
+  ask('반납 신청할까요?', esc(nbName(d)) + '<br>정보담당이 승인하면 ✍️ 서명 알림이 떠요. 그동안 개인 파일을 지우고 윈도우 비밀번호를 없애 두세요.', { ok: '반납 신청' }).then(function (v) {
+    if (!v) return;
+    var r = { k: 'back', ln: l.id, t: nbName(d) + ' 반납' }; if (l.dev) r.dev = l.dev;
+    DB.addReq(r).then(function () { toast('반납 신청을 보냈어요'); render(); }, function (e) { delete S.reqs[r.id]; toast('보내지 못했어요. ' + errWhy(e), 4500); render(); });
+  });
 }
-/** 선생님: 계속 대여 신청 — 새 반납 예정일(선택)과 서명 */
+/** 선생님: 계속 대여 신청 — 새 반납 예정일(선택). 서명은 승인 뒤 */
 function openKeepReq(l) {
   var d = S.devs[l.dev];
   var md = openModal('<h3>🔁 노트북 계속 대여 신청</h3><p class="hint">' + esc(nbName(d)) + ' · ' + esc(meLabel()) + '</p>' +
     '<div class="fld"><label for="kTo">언제까지 쓸까요? <small class="muted">(선택)</small></label><input id="kTo" type="date" min="' + ymd(new Date()) + '"></div>' +
     '<div class="fld"><label for="kTxt">어디에 쓰나요? <small class="muted">(선택)</small></label><input id="kTxt" maxlength="100" placeholder="예: 내년에도 수업 준비에 사용"></div>' +
-    '<div class="fld"><span class="lbl">서명</span><div id="kSg"></div></div>' +
-    '<div class="row end"><button type="button" class="btn main big" id="kOk">서명하고 계속 대여 신청</button></div>');
-  var pad = signPad(md.el.querySelector('#kSg'));
+    '<p class="hint">정보담당이 승인하면 ✍️ 서명 알림이 떠요. 서명하면 계속 대여로 적혀요.</p>' +
+    '<div class="row end"><button type="button" class="btn main big" id="kOk">계속 대여 신청</button></div>');
   md.el.querySelector('#kOk').onclick = function () {
     var to = md.el.querySelector('#kTo').value, txt = md.el.querySelector('#kTxt').value.trim(), btn = this;
     if (to && to < ymd(new Date())) { toast('지난 날짜예요'); return; }
-    if (pad.empty()) { toast('서명해 주세요'); return; }
     var r = { k: 'keep', ln: l.id, t: nbName(d) + ' 계속 대여' + (to ? ' ~ ' + to : '') }; if (l.dev) r.dev = l.dev; if (to) r.to = to; if (txt) r.txt = txt;
     btn.disabled = true;
-    DB.addReq(r, pad.data()).then(function () { md.close(); toast('계속 대여 신청을 보냈어요'); render(); }, function (e) { delete S.reqs[r.id]; delete S.sigs[r.id]; btn.disabled = false; toast('보내지 못했어요. ' + errWhy(e), 4500); });
+    DB.addReq(r).then(function () { md.close(); toast('계속 대여 신청을 보냈어요'); render(); }, function (e) { delete S.reqs[r.id]; btn.disabled = false; toast('보내지 못했어요. ' + errWhy(e), 4500); });
+  };
+}
+/** 선생님: 승인된 신청에 서명. 반납은 초기화 두 가지를 체크해야 서명할 수 있다 */
+function openSign(r) {
+  if (!r || r.st !== 'ok') { toast('지금은 서명할 수 없는 신청이에요'); return; }
+  var l = r.ln ? S.loans[r.ln] : null, d = S.devs[r.dev] || (l ? S.devs[l.dev] : null), back = r.k === 'back';
+  var md = openModal('<h3>' + (r.k === 'loan' ? '💼 대여 서명' : back ? '↩️ 반납 서명' : '🔁 계속 대여 서명') + '</h3>' +
+    '<p class="hint"><b>' + esc(nbName(d)) + '</b> · ' + esc(r.who) + (r.k === 'keep' && r.to ? ' · ' + esc(r.to) + '까지' : '') + '</p>' +
+    (back ? '<div class="fld"><span class="lbl">초기화 확인</span><div class="cks">' +
+      '<label class="bk-it"><input type="checkbox" id="gI1">개인 파일을 모두 지웠어요</label>' +
+      '<label class="bk-it"><input type="checkbox" id="gI2">윈도우 비밀번호를 없앴어요</label></div></div>' : '') +
+    '<div class="fld"><span class="lbl">서명</span><div id="gSg"></div></div>' +
+    '<p class="hint">' + (r.k === 'loan' ? '서명한 뒤 정보담당에게 노트북을 받아요. 반납할 때는 초기화(개인 파일 삭제, 윈도우 비밀번호 없음)해서 돌려주세요.'
+      : back ? '서명한 뒤 노트북을 정보담당에게 돌려주세요. 정보담당이 확인하면 반납이 끝나요.' : '서명하면 계속 대여로 적혀요.') + ' 서명은 본인과 정보담당만 볼 수 있어요.</p>' +
+    '<div class="row end"><button type="button" class="btn main big" id="gOk">서명하기</button></div>');
+  var pad = signPad(md.el.querySelector('#gSg'));
+  md.el.querySelector('#gOk').onclick = function () {
+    var btn = this;
+    if (back && !(md.el.querySelector('#gI1').checked && md.el.querySelector('#gI2').checked)) { toast('초기화 두 가지를 확인하고 체크해 주세요'); return; }
+    if (pad.empty()) { toast('서명해 주세요'); return; }
+    btn.disabled = true;
+    DB.signReq(r.id, pad.data()).then(function () { md.close(); toast(r.k === 'loan' ? '서명했어요. 노트북을 받으러 오세요' : back ? '서명했어요. 노트북을 돌려주세요' : '서명했어요 ✅', 3500); render(); },
+      function (e) { btn.disabled = false; toast('서명을 보내지 못했어요. ' + errWhy(e), 4500); });
   };
 }
 
-/** 서명 칸 한 덩어리(관리자 창): 신청 때 한 서명이 있으면 보여 주고, 없으면 이 화면에 바로 받는다(선택) */
+/** 관리자: 노트북 신청 처리 — 단계에 따라 승인(new) / 직접 서명받아 끝내기(ok) / 건네주기·반납 받기(sg) */
+function reqAct(r) {
+  if (r.k === 'loan') { if (r.st === 'new') pickNbForReq(r); else openGive(r); return; }
+  var l = S.loans[r.ln];
+  if (!l || l.to) { toast('이미 반납됐거나 없는 대여예요. 반려로 정리해 주세요', 3500); return; }
+  if (r.st === 'new') { (r.k === 'back' ? approveBack : approveKeep)(l, r); return; }
+  (r.k === 'back' ? openBack : openKeep)(l, r);
+}
+/** 관리자: 반납 신청 승인 → 선생님 화면에 서명 알림 */
+function approveBack(l, r) {
+  ask('반납 신청을 승인할까요?', '<b>' + esc(l.who) + '</b> · ' + esc(nbName(S.devs[l.dev])) + '<br>승인하면 선생님 화면에 ✍️ 서명 알림이 떠요. 서명이 들어오면 노트북을 받고 [반납 받기]를 눌러요.',
+    { input: '전할 말 (선택)', max: 100, ok: '승인', chips: ['지금 가져오세요', '5학년 1반 캐비넷에 넣어 주세요'] }).then(function (v) {
+    if (v == null) return;
+    DB.saveReq(r.id, { st: 'ok', res: (v && v !== true ? String(v) : '승인').slice(0, 200) }); toast('승인했어요'); render();
+  });
+}
+/** 관리자: 계속 대여 승인 — 반납 예정일을 정해 주고 서명을 기다린다. 서명이 들어오면 저절로 마무리된다(settleKeeps) */
+function approveKeep(l, r) {
+  var md = openModal('<h3>🔁 계속 대여 승인</h3><p class="hint"><b>' + esc(l.who) + '</b> · ' + esc(nbName(S.devs[l.dev])) + (l.from ? ' · ' + esc(l.from) + '부터' : '') + (r.txt ? '<br>' + esc(r.txt) : '') + '</p>' +
+    '<div class="fld"><label for="pTo">새 반납 예정일 <small class="muted">(선택)</small></label><input id="pTo" type="date" value="' + esc(r.to || '') + '"></div>' +
+    '<p class="hint">승인하면 선생님 화면에 ✍️ 서명 알림이 떠요. 서명하면 계속 대여로 저절로 적혀요.</p>' +
+    '<div class="row end"><button type="button" class="btn main big" id="pOk">승인</button></div>');
+  md.el.querySelector('#pOk').onclick = function () {
+    var to = md.el.querySelector('#pTo').value;
+    DB.saveReq(r.id, { st: 'ok', to: to, t: (nbName(S.devs[l.dev]) + ' 계속 대여' + (to ? ' ~ ' + to : '')).slice(0, 120), res: '승인' }); md.close(); toast('승인했어요'); render();
+  };
+}
+/** 계속 대여를 대여 기록에 적기(관리자). sid = 서명 id(없으면 '') */
+function keepApply(l, r, to, sid) {
+  var rest = (l.memo || '').replace(/반납 예정 \d{4}-\d{2}-\d{2}( · )?/, '');
+  var p = { kd: ymd(new Date()), memo: [to ? '반납 예정 ' + to : '', rest].filter(Boolean).join(' · ').slice(0, 100) }; if (sid) p.kq = sid;
+  DB.saveLoan(l.id, p); if (l.dev && S.devs[l.dev]) DB.log(l.dev, 'keep', l.who + (to ? ' · ' + to + '까지' : ''));
+  if (r) DB.saveReq(r.id, { st: 'done', sg: sid === r.id ? true : '', res: '계속 대여' + (to ? ' ~ ' + to : '') });
+}
+/** 서명이 끝난 계속 대여 신청은 주고받을 기기가 없으므로 관리자 화면이 열려 있을 때 저절로 마무리한다 */
+function settleKeeps() {
+  reqList(function (r) { return r.k === 'keep' && r.st === 'sg'; }).forEach(function (r) {
+    var l = S.loans[r.ln]; if (!l || l.to) return;
+    keepApply(l, r, r.to || '', r.id);
+  });
+}
+
+/** 서명 칸 한 덩어리(관리자 창): 선생님이 한 서명이 있으면 보여 주고, 없으면 이 화면에 바로 받는다(선택) */
 function sigBlock(r, id) {
-  return (r && r.sg) ? '<div class="fld sg-v"><span class="lbl">신청할 때 한 서명 <small>' + esc(r.who) + ' · ' + fmtFull(r.at) + '</small></span>' + sigImg(r.id) + '</div>'
+  return reqSigned(r) ? '<div class="fld sg-v"><span class="lbl">선생님이 한 서명 <small>' + esc(r.who) + '</small></span>' + sigImg(r.id) + '</div>'
     : '<div class="fld"><span class="lbl">빌린 사람 서명 <small>(선택 — 지금 이 화면에 받아요)</small></span><div id="' + id + '"></div></div>';
 }
-/** 서명 정하기: 신청 서명이 있으면 그 id, 화면에 받았으면 저장한 새 id, 없으면 '' */
+/** 서명 정하기: 선생님 서명이 있으면 그 id, 화면에 받았으면 저장한 새 id, 없으면 '' */
 function sigPick(r, pad) {
-  if (r && r.sg) return Promise.resolve(r.id);
+  if (reqSigned(r)) return Promise.resolve(r.id);
   if (pad && !pad.empty()) return DB.putSig(pad.data());
   return Promise.resolve('');
+}
+/** 관리자: 노트북 건네주기 — 승인 때 맡아 둔 노트북으로 대여 기록을 만든다. 서명이 아직이면 이 화면에 받을 수 있다 */
+function openGive(r) {
+  var d = S.devs[r.dev];
+  if (!d) { toast('맡아 둔 노트북이 장부에 없어요. 반려한 뒤 다시 신청받아 주세요', 4000); return; }
+  if (Object.keys(S.loans).some(function (k) { var x = S.loans[k]; return x.dev === d.id && !x.to; })) { toast('이 노트북은 이미 대여 중이에요. 반려한 뒤 다시 신청받아 주세요', 4000); return; }
+  var md = openModal('<h3>💼 노트북 건네주기</h3><p class="hint"><b>' + esc(r.who) + '</b> · ' + esc(nbName(d)) + (r.to ? ' · 반납 예정 ' + esc(r.to) : '') + (r.txt ? '<br>' + esc(r.txt) : '') + '</p>' + sigBlock(r, 'aSg') +
+    '<div class="row end"><button type="button" class="btn main big" id="aOk">건네줌 · 대여 시작</button></div>');
+  var padBox = md.el.querySelector('#aSg'), pad = padBox ? signPad(padBox) : null; loadSigs(md.el);
+  md.el.querySelector('#aOk').onclick = function () {
+    var btn = this; btn.disabled = true;
+    sigPick(r, pad).then(function (sid) {
+      var L = { who: r.who, from: ymd(new Date()), dev: d.id, by: r.by }; if (d.mk) L.mk = d.mk; if (sid) L.rq = sid;
+      var memo = [r.to ? '반납 예정 ' + r.to : '', r.txt || ''].filter(Boolean).join(' · ').slice(0, 100); if (memo) L.memo = memo;
+      DB.saveLoan(DB.newId('loan'), L); DB.log(d.id, 'loan', r.who);
+      DB.saveReq(r.id, { st: 'done', sg: sid === r.id ? true : '', res: nbName(d) }); md.close(); toast('빌려줬어요'); render();
+    }, function (e) { btn.disabled = false; toast('서명을 저장하지 못했어요. ' + errWhy(e), 4500); });
+  };
 }
 /** 관리자: 반납 받기 — 실물을 보고 초기화 두 가지를 체크한다(안 됐으면 빼고 받으면 '초기화 미확인'으로 남는다) */
 function openBack(l, r) {
@@ -1035,7 +1118,7 @@ function openBack(l, r) {
     '<div class="fld"><span class="lbl">초기화 확인 <small>(노트북을 켜서 직접 확인)</small></span><div class="cks">' +
     '<label class="bk-it"><input type="checkbox" id="aI1">개인 파일이 지워져 있어요</label>' +
     '<label class="bk-it"><input type="checkbox" id="aI2">윈도우 비밀번호가 없어요</label></div></div>' +
-    (r && r.ini ? '<p class="hint">선생님은 초기화했다고 체크했어요. 실물을 보고 다시 확인해 주세요.</p>' : '') +
+    (reqSigned(r) ? '<p class="hint">선생님은 초기화했다고 체크하고 서명했어요. 실물을 보고 다시 확인해 주세요.</p>' : '') +
     '<p class="hint">초기화가 안 됐으면 체크를 빼고 받을 수 있어요. 그러면 ‘초기화 미확인’으로 남아요.</p>' +
     '<div class="row end"><button type="button" class="btn main big" id="aOk">반납 처리</button></div>');
   var padBox = md.el.querySelector('#aSg'), pad = padBox ? signPad(padBox) : null; loadSigs(md.el);
@@ -1045,12 +1128,12 @@ function openBack(l, r) {
       var p = { to: ymd(new Date()), ini: ini ? true : '' }; if (sid) p.bq = sid;
       DB.saveLoan(l.id, p); if (l.dev && S.devs[l.dev]) DB.log(l.dev, 'back', l.who + (ini ? ' · 초기화 확인' : ' · 초기화 미확인'));
       /* 이 대여에 걸려 있던 신청은 함께 닫는다(반납했는데 계속 대여 신청이 남지 않게) */
-      reqList(function (x) { return x.ln === l.id && x.st === 'new'; }).forEach(function (x) { DB.saveReq(x.id, { st: 'done', res: x.k === 'back' ? '반납 완료' + (ini ? '' : ' (초기화 미확인)') : '반납으로 끝남' }); });
+      reqList(function (x) { return x.ln === l.id && reqOpen(x); }).forEach(function (x) { DB.saveReq(x.id, { st: 'done', sg: x.st === 'sg' ? true : '', res: x.k === 'back' ? '반납 완료' + (ini ? '' : ' (초기화 미확인)') : '반납으로 끝남' }); });
       md.close(); toast('반납 처리했어요' + (ini ? '' : ' · 초기화 미확인'), 3000); render();
     }, function (e) { btn.disabled = false; toast('서명을 저장하지 못했어요. ' + errWhy(e), 4500); });
   };
 }
-/** 관리자: 계속 대여 확인 — 새 반납 예정일을 대여 메모에 남긴다(loanDays 가 읽는 '반납 예정 YYYY-MM-DD') */
+/** 관리자: 계속 대여를 바로 적기 — 신청 없이(⋯ 더 보기) 또는 승인했는데 선생님이 서명을 안 하고 찾아왔을 때. 이 화면에 서명을 받을 수 있다 */
 function openKeep(l, r) {
   var d = S.devs[l.dev], due = (r && r.to) || '';
   var md = openModal('<h3>🔁 계속 대여 확인</h3><p class="hint"><b>' + esc(l.who) + '</b> · ' + esc(nbName(d)) + (l.from ? ' · ' + esc(l.from) + '부터' : '') + (r && r.txt ? '<br>' + esc(r.txt) : '') + '</p>' + sigBlock(r, 'aSg') +
@@ -1059,13 +1142,8 @@ function openKeep(l, r) {
   var padBox = md.el.querySelector('#aSg'), pad = padBox ? signPad(padBox) : null; loadSigs(md.el);
   md.el.querySelector('#aOk').onclick = function () {
     var to = md.el.querySelector('#aTo').value, btn = this; btn.disabled = true;
-    sigPick(r, pad).then(function (sid) {
-      var rest = (l.memo || '').replace(/반납 예정 \d{4}-\d{2}-\d{2}( · )?/, '');
-      var p = { kd: ymd(new Date()), memo: [to ? '반납 예정 ' + to : '', rest].filter(Boolean).join(' · ').slice(0, 100) }; if (sid) p.kq = sid;
-      DB.saveLoan(l.id, p); if (l.dev && S.devs[l.dev]) DB.log(l.dev, 'keep', l.who + (to ? ' · ' + to + '까지' : ''));
-      if (r) DB.saveReq(r.id, { st: 'done', res: '계속 대여' + (to ? ' ~ ' + to : '') });
-      md.close(); toast('계속 대여로 적었어요'); render();
-    }, function (e) { btn.disabled = false; toast('서명을 저장하지 못했어요. ' + errWhy(e), 4500); });
+    sigPick(r, pad).then(function (sid) { keepApply(l, r, to, sid); md.close(); toast('계속 대여로 적었어요'); render(); },
+      function (e) { btn.disabled = false; toast('서명을 저장하지 못했어요. ' + errWhy(e), 4500); });
   };
 }
 /** 관리자: 대여 한 건 더 보기 — 서명 현황, 대여 서명 받기, 계속 대여, 이름 고치기 */
@@ -1316,18 +1394,31 @@ function openToner(id) {
   };
 }
 /* ────────────── 신청 목록(선생님·관리자 함께 씀) ────────────── */
-var RST = { 'new': ['접수', 'sub'], done: ['완료', 'ok'], no: ['반려', 'unk'], cancel: ['취소', 'unk'] };
+/* 신청 단계: new 승인 대기 → ok 승인됨(선생님 서명 대기) → sg 서명 완료(기기 주고받기 대기) → done. 옆길: no 반려, cancel 취소 */
+var RST = { 'new': ['승인 대기', 'sub'], ok: ['서명 대기', 'late'], sg: ['서명 완료', 'ok'], done: ['완료', 'ok'], no: ['반려', 'unk'], cancel: ['취소', 'unk'] };
+var RQ_OPEN = ['new', 'ok', 'sg'];
 var RKIND = { toner: ['🖨️', '토너 신청'], loan: ['💼', '노트북 대여 신청'], back: ['↩️', '노트북 반납 신청'], keep: ['🔁', '노트북 계속 대여 신청'] };
-var ROK = { toner: '배부 완료', loan: '노트북 고르기', back: '반납 받기', keep: '계속 대여 확인' };
+function reqOpen(r) { return RQ_OPEN.indexOf(r.st) >= 0; }
+/** 서명이 있는 신청인지: 서명 완료 단계이거나, 끝난 뒤 남겨 둔 표시(sg) */
+function reqSigned(r) { return !!r && (r.st === 'sg' || !!r.sg); }
+/** 관리자 단추 이름: 신청 종류 × 단계 */
+function rokLabel(r) {
+  if (r.k === 'toner') return '배부 완료';
+  if (r.st === 'new') return r.k === 'loan' ? '승인 · 노트북 고르기' : '승인';
+  if (r.st === 'ok') return '직접 서명받기';   // 선생님이 서명을 안 하고 찾아왔을 때: 관리자 화면에 바로 받고 끝낸다
+  return r.k === 'loan' ? '건네주기' : r.k === 'back' ? '반납 받기' : '계속 대여 확정';
+}
 function reqList(f) { return Object.keys(S.reqs).map(function (k) { return S.reqs[k]; }).filter(f || function () { return true; }).sort(function (a, b) { return b.at - a.at; }); }
 function reqRow(r, adminView) {
-  var K = RKIND[r.k] || ['📄', '신청'], st = RST[r.st] || RST['new'];
+  var K = RKIND[r.k] || ['📄', '신청'], st = RST[r.st] || RST['new'], open = reqOpen(r);
+  var lab = r.k === 'toner' && r.st === 'new' ? '접수' : (!adminView && r.st === 'ok') ? '서명해 주세요' : st[0];
+  var next = adminView || r.k === 'toner' ? '' : r.st === 'new' ? '정보담당이 승인하면 서명 알림이 떠요' : r.st === 'sg' ? (r.k === 'loan' ? '정보담당에게 노트북을 받으세요' : r.k === 'back' ? '정보담당에게 노트북을 돌려주세요' : '') : '';
   return '<div class="dv shoot rq-' + r.st + '"><span class="dv-i" aria-hidden="true">' + K[0] + '</span><span class="dv-m multi"><b>' + K[1] + '</b>' +
     '<small>' + esc([r.loc, r.t].filter(Boolean).join(' · ')) + '</small>' + (r.txt ? '<small>' + esc(r.txt) + '</small>' : '') +
-    '<small class="muted">' + (adminView ? esc(r.who) + ' · ' : '') + fmtFull(r.at) + (r.sg ? ' · ✍️ 서명함' : '') + (r.res ? ' · ' + esc(r.res) : '') + '</small></span>' +
-    '<span class="dv-r"><span class="dp dp-' + st[1] + '">' + st[0] + '</span>' + (adminView
-      ? (r.sg ? '<button type="button" class="btn sm" data-rsig="' + r.id + '">✍️ 서명</button>' : '') + (r.st === 'new' ? '<button type="button" class="btn sm main" data-rok="' + r.id + '">' + (ROK[r.k] || '처리') + '</button><button type="button" class="btn sm ghost" data-rno="' + r.id + '">반려</button>' : '')
-      : (r.st === 'new' ? '<button type="button" class="btn sm ghost" data-rcancel="' + r.id + '">취소</button>' : '')) + '</span></div>';
+    '<small class="muted">' + (adminView ? esc(r.who) + ' · ' : '') + fmtFull(r.at) + (reqSigned(r) ? ' · ✍️ 서명함' : '') + (r.res ? ' · ' + esc(r.res) : '') + '</small>' + (next ? '<small class="rq-next">' + next + '</small>' : '') + '</span>' +
+    '<span class="dv-r"><span class="dp dp-' + st[1] + '">' + lab + '</span>' + (adminView
+      ? (reqSigned(r) ? '<button type="button" class="btn sm" data-rsig="' + r.id + '">✍️ 서명</button>' : '') + (open ? '<button type="button" class="btn sm' + (r.st === 'ok' ? '' : ' main') + '" data-rok="' + r.id + '">' + rokLabel(r) + '</button><button type="button" class="btn sm ghost" data-rno="' + r.id + '">반려</button>' : '')
+      : (r.st === 'ok' ? '<button type="button" class="btn sm main" data-rsign="' + r.id + '">✍️ 서명하기</button>' : '') + (r.st === 'new' || r.st === 'ok' ? '<button type="button" class="btn sm ghost" data-rcancel="' + r.id + '">취소</button>' : '')) + '</span></div>';
 }
 function repRow(r, adminView) {
   var st = REPST[r.st] || REPST['new'], d = r.did ? S.devs[r.did] : null;
@@ -1338,6 +1429,7 @@ function repRow(r, adminView) {
       ? (DB.canFix ? '<button type="button" class="btn sm main" data-fix="' + r.id + '">처리 완료</button>' : '<a class="btn sm main" href="' + esc(pageURL('staff.html', { id: r.id })) + '">처리판에서 열기</a>') : '') + '</span></div>';
 }
 function bindCancel(m) {
+  m.querySelectorAll('[data-rsign]').forEach(function (b) { b.onclick = function () { openSign(S.reqs[b.dataset.rsign]); }; });
   m.querySelectorAll('[data-rcancel]').forEach(function (b) {
     b.onclick = function () { ask('신청을 취소할까요?', '', { ok: '신청 취소', danger: true }).then(function (v) { if (!v) return; DB.saveReq(b.dataset.rcancel, { st: 'cancel' }).then(null, function (e) { toast('취소하지 못했어요. ' + errWhy(e)); }); render(); }); };
   });
@@ -1358,7 +1450,7 @@ function drawReqs(m) {
 /* ────────────── ⚙️ 관리 ────────────── */
 function drawAdmin(m) {
   var subs = Object.keys(S.subs).map(function (k) { return S.subs[k]; }).sort(function (a, b) { return a.at - b.at; });
-  var rq = reqList(function (r) { return r.st === 'new'; }), rqDone = reqList(function (r) { return r.st === 'done' || r.st === 'no'; }).slice(0, 5);
+  var rq = reqList(reqOpen), rqDone = reqList(function (r) { return r.st === 'done' || r.st === 'no'; }).slice(0, 5);
   var fixes = S.reps.filter(function (r) { return REP_OPEN.indexOf(r.st) >= 0 && (r.did || DB.canFix) && r.id; }).sort(function (a, b) { return a.at - b.at; });
   var empty = !Object.keys(S.devs).length;
   m.innerHTML = (empty ? '<section class="card"><h2 class="h2">📦 처음 한 번: 조사 자료 넣기</h2><p class="hint">장부가 비어 있어요. 받은 <code>기기장부-가져오기.json</code> 파일을 고르면 실·기기·노트북 대여 기록이 한꺼번에 들어가요. 학교 자료라서 공개 저장소에는 두지 않고 이 파일로만 넣어요.</p><label class="btn main"><input type="file" id="seedF" accept=".json,application/json" hidden>파일 골라서 넣기</label></section>' : '') +
@@ -1450,12 +1542,7 @@ function bindReqAdmin(m) {
   m.querySelectorAll('[data-rok]').forEach(function (b) {
     b.onclick = function () {
       var r = S.reqs[b.dataset.rok];
-      if (r.k === 'loan') { pickNbForReq(r); return; }
-      if (r.k === 'back' || r.k === 'keep') {
-        var l = S.loans[r.ln];
-        if (!l || l.to) { toast('이미 반납됐거나 없는 대여예요. 반려로 정리해 주세요', 3500); return; }
-        (r.k === 'back' ? openBack : openKeep)(l, r); return;
-      }
+      if (r.k !== 'toner') { reqAct(r); return; }
       ask('토너를 나눠 줬나요?', esc(r.who) + ' · ' + esc(r.t), { input: '메모 (선택)', ok: '배부 완료' })
         .then(function (v) { if (v == null) return; var p = { st: 'done' }; if (v && v !== true) p.res = String(v).slice(0, 200); DB.saveReq(r.id, p); if (r.dev && S.devs[r.dev]) DB.log(r.dev, 'toner', '배부 완료' + (p.res ? ' — ' + p.res : '')); toast('처리했어요 ✅'); render(); });
     };
@@ -1471,11 +1558,9 @@ function pickNbForReq(r) {
   var md = openModal('<h3>' + esc(r.who) + ' — 어느 노트북을 빌려주나요?</h3><p class="hint">' + esc(r.t) + (r.txt ? ' · ' + esc(r.txt) : '') + (r.nbm && !same.length && free.length ? '<br>신청한 모델은 남은 것이 없어서 다른 모델을 보여 드려요.' : '') + '</p>' + (list.length ? '<div class="chips">' + list.map(function (d) { return '<button type="button" class="chip" data-nb="' + d.id + '">' + (d.no ? d.no + '번 ' : '') + esc(nbModel(d)) + '</button>'; }).join('') + '</div>' : '<div class="empty">남은 노트북이 없어요</div>'));
   md.el.querySelectorAll('[data-nb]').forEach(function (b) {
     b.onclick = function () {
-      var d = S.devs[b.dataset.nb], L = { who: r.who, from: r.from || ymd(new Date()), dev: d.id, by: r.by }; if (d.mk) L.mk = d.mk;
-      var memo = [r.to ? '반납 예정 ' + r.to : '', r.txt || ''].filter(Boolean).join(' · ').slice(0, 100); if (memo) L.memo = memo;
-      if (r.sg) L.rq = r.id;   // 대여 서명 = 신청할 때 한 서명
-      DB.saveLoan(DB.newId('loan'), L); DB.log(d.id, 'loan', r.who);
-      DB.saveReq(r.id, { st: 'done', res: nbModel(d) }); md.close(); toast('빌려줬어요'); render();
+      /* 승인 = 노트북 한 대를 이 사람 몫으로 맡아 둔다(nbHeld). 대여 기록은 서명 뒤 건네줄 때 만든다(openGive) */
+      var d = S.devs[b.dataset.nb];
+      DB.saveReq(r.id, { st: 'ok', dev: d.id, res: nbName(d) }); md.close(); toast('승인했어요. 선생님이 서명하면 건네주세요', 3500); render();
     };
   });
 }

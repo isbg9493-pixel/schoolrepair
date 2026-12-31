@@ -110,17 +110,9 @@
         delete S.subs[s.id]; delete S.photos.sub[s.id]; throw e;
       });
     },
-    addReq: function (r, sig) {
-      if (!sig) return FB.set('ldg/ureqs/' + r.id, strip(r)).then(function () { return r.id; });
-      var up = {}; up['ureqs/' + r.id] = strip(r); up['sig/' + r.id] = { d: sig, at: r.at, by: FB.uid };
-      return FB.update('ldg', up).then(function () { return r.id; }, function (e) {
-        /* 새 규칙(서명)이 게시 전이면 통째로 거절된다 → 대여 신청은 서명 없이 한 번 더 보낸다(신청 자체는 살린다).
-           반납·계속 대여 신청은 새 규칙이 있어야 하므로 그대로 실패를 알린다 */
-        if (r.k !== 'loan') throw e;
-        delete r.sg; delete S.sigs[r.id];
-        return FB.set('ldg/ureqs/' + r.id, strip(r)).then(function () { toast('서명은 저장되지 않았어요(규칙 게시 전)', 4000); return r.id; });
-      });
-    },
+    addReq: function (r) { return FB.set('ldg/ureqs/' + r.id, strip(r)).then(function () { return r.id; }); },
+    /** 승인된 내 신청에 서명: 서명 그림과 단계(ok → sg)를 한 번에 쓴다(규칙이 둘이 함께일 때만 허락) */
+    signReq: function (id, sig) { var up = {}; up['ureqs/' + id + '/st'] = 'sg'; up['sig/' + id] = { d: sig, at: FB.now(), by: FB.uid }; return FB.update('ldg', up); },
     /** 서명 한 장. 규칙이 본인·관리자가 아니면 거절한다 → null */
     sig: function (id) { return FB.get('ldg/sig/' + id).then(function (v) { if (v && v.d) { S.sigs[id] = v.d; return v.d; } return null; }, function () { return null; }); },
     putSig: function (id, d) { return FB.set('ldg/sig/' + id, { d: d, at: FB.now(), by: FB.uid }); },

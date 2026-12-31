@@ -267,3 +267,9 @@ a.btn.sm{text-decoration:none}
   .pb tr{break-inside:avoid}
   .pb-f{font-size:9pt;margin-top:3mm}
 }
+
+/* ✍️ 서명 알림(승인된 신청이 있을 때 선생님 화면 맨 위) */
+.sg-alert{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;min-height:56px;margin:0 0 12px;padding:12px 16px;border:2px solid var(--main);border-radius:16px;background:var(--soft);color:var(--ink);font-size:17px;font-weight:900;text-align:left;cursor:pointer}
+.sg-alert small{font-size:13px;font-weight:700;color:var(--sub)}
+.sg-todo{border:2px solid var(--main)}
+.rq-next{font-weight:800;color:var(--main)}

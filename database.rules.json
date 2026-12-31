@@ -619,8 +619,8 @@
             ".validate": "newData.isString() && newData.val().length <= 200"
           },
           "st": {
-            ".write": "auth != null && data.parent().child('by').val() === auth.uid && data.val() === 'new' && newData.val() === 'cancel'",
-            ".validate": "newData.isString() && newData.val().matches(/^(new|done|no|cancel)$/)"
+            ".write": "auth != null && data.parent().child('by').val() === auth.uid && (((data.val() === 'new' || data.val() === 'ok') && newData.val() === 'cancel') || (data.val() === 'ok' && newData.val() === 'sg' && newData.parent().parent().parent().child('sig').child($id).child('by').val() === auth.uid))",
+            ".validate": "newData.isString() && newData.val().matches(/^(new|ok|sg|done|no|cancel)$/)"
           },
           "ln": {
             ".validate": "newData.isString() && newData.val().length <= 24"
@@ -639,7 +639,7 @@
       "sig": {
         "$id": {
           ".read": "auth != null && ((root.child('secret/apin').exists() && root.child('hosts/' + auth.uid).val() === root.child('secret/apin').val()) || data.child('by').val() === auth.uid)",
-          ".write": "auth != null && !data.exists() && newData.child('by').val() === auth.uid && newData.parent().parent().child('ureqs').child($id).child('by').val() === auth.uid",
+          ".write": "auth != null && !data.exists() && newData.child('by').val() === auth.uid && newData.parent().parent().child('ureqs').child($id).child('by').val() === auth.uid && newData.parent().parent().child('ureqs').child($id).child('st').val() === 'sg'",
           ".validate": "$id.matches(/^[A-Za-z0-9_-]{1,24}$/) && newData.hasChildren(['d', 'at', 'by'])",
           "d": {
             ".validate": "newData.isString() && newData.val().length <= 60000 && (newData.val().beginsWith('data:image/png;base64,') || newData.val().beginsWith('data:image/jpeg;base64,'))"
@@ -673,6 +673,9 @@
         ".read": true
       },
       "r20261231a": {
+        ".read": true
+      },
+      "r20261231b": {
         ".read": true
       }
     }

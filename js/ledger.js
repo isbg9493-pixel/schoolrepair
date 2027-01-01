@@ -1380,15 +1380,18 @@ function mySeats(room) { return ((S.me && S.me.seats) || {})[room] || []; }
 function roomLabel(room) { var p = mySeats(room); return room + (p.length ? ' · ' + p.join(', ') : ''); }
 /** 처음 한 번: 이름 · 내 학급(하나) · 담당 실(여러 개). 🏠 내 교실의 [바꾸기]로 다시 연다 */
 function drawSetup(m) {
+  /* 새 학년도: 작년 반을 미리 골라 두지 않는다 — 같은 이름의 반이 이제 다른 교실이라, 그대로 저장하면 남의 교실을 확인하게 된다 */
+  var ny = !!(S.me && S.round && S.me.ry !== S.round.y);
+  if (ny && !(S.draft && S.draft.ny === S.round.y)) S.draft = { ny: S.round.y, name: S.me.name, cls: null, rooms: (S.me.rooms || []).filter(function (r) { return r !== S.me.cls; }), seats: JSON.parse(JSON.stringify(S.me.seats || {})) };
   var D = S.draft || (S.draft = S.me ? { name: S.me.name, cls: S.me.cls || '', rooms: (S.me.rooms || []).filter(function (r) { return r !== S.me.cls; }), seats: JSON.parse(JSON.stringify(S.me.seats || {})) } : { name: store('rp_name') || '', cls: null, rooms: [], seats: {} });
   var cls = S.places.filter(function (p) { return p.g === '학급'; }), etc = S.places.filter(function (p) { return p.g !== '학급'; });
   m.innerHTML = '<section class="card setup"><h2 class="h2">' + (S.me && S.round && S.me.ry !== S.round.y ? '🗓️ ' + S.round.y + '학년도예요. 우리 반·맡은 실을 다시 확인해 주세요' : S.me ? '내 정보 바꾸기' : '처음 한 번만 알려 주세요') + '</h2>' +
     '<p class="hint"><a href="guide.html">📖 처음이세요? 그림으로 보는 사용법</a></p>' +
     '<div class="fld"><label for="meName"><em class="stp">1</em> 성함</label><input id="meName" maxlength="20" placeholder="예: 홍길동" autocomplete="name" value="' + esc(D.name) + '"></div>' +
-    '<div class="fld"><span class="lbl"><em class="stp">2</em> 우리 반 <small>하나만</small></span><div class="chips" role="group" aria-label="우리 반">' +
+    '<div class="fld"><span class="lbl"><em class="stp">2</em> 우리 반 <small>' + (ny ? '올해 맡은 반을 골라 주세요' : '하나만') + '</small></span><div class="chips" role="group" aria-label="우리 반">' +
       cls.map(function (p) { return '<button type="button" class="chip" data-cls="' + esc(p.n) + '" aria-pressed="' + (D.cls === p.n) + '">' + esc(p.n) + '</button>'; }).join('') +
       '<button type="button" class="chip add" data-cls="" aria-pressed="' + (D.cls === '') + '">담임이 아니에요</button></div></div>' +
-    '<div class="fld"><span class="lbl"><em class="stp">3</em> 맡은 실 <small>여러 개 고를 수 있어요 · 없으면 건너뛰기</small></span>' +
+    '<div class="fld"><span class="lbl"><em class="stp">3</em> 맡은 실 <small>' + (ny && D.rooms.length ? '작년에 고른 실이에요. 올해와 다르면 고쳐 주세요' : '여러 개 고를 수 있어요 · 없으면 건너뛰기') + '</small></span>' +
       ['특별실', '일반실'].map(function (g) { return '<h4 class="h4">' + g + '</h4><div class="chips sm" role="group" aria-label="' + g + '">' + etc.filter(function (p) { return p.g === g; }).map(function (p) { return '<button type="button" class="chip" data-rm="' + esc(p.n) + '" aria-pressed="' + (D.rooms.indexOf(p.n) >= 0) + '">' + esc(p.n) + '</button>'; }).join('') + '</div>'; }).join('') +
       D.rooms.slice().sort(natCmp).map(function (rm) {   // 사람이 여럿인 실은 내 자리(직책)도 고른다
         var ss = seatsOf(rm); if (ss.length < 2) return '';
@@ -1417,6 +1420,7 @@ function drawSetup(m) {
   $('meOk').onclick = function () {
     var name = D.name.trim(), rooms = (D.cls ? [D.cls] : []).concat(D.rooms.slice().sort(natCmp));
     if (!name) { toast('성함을 적어 주세요'); nm.focus(); return; }
+    if (ny && D.cls === null) { toast('올해 우리 반을 골라 주세요. 담임이 아니면 [담임이 아니에요]를 눌러 주세요', 4000); return; }
     if (!rooms.length) { toast('우리 반이나 맡은 실을 하나는 골라 주세요'); return; }
     var seats = {}; rooms.forEach(function (r) { if (D.seats[r] && D.seats[r].length) seats[r] = D.seats[r].slice(); });
     S.me = { name: name.slice(0, 20), cls: D.cls || '', rooms: rooms, seats: seats }; if (S.round) S.me.ry = S.round.y; store('lg_me', S.me); store('rp_name', S.me.name); S.draft = null; S.editMe = false; if (S.tab !== 'nb') S.tab = 'mine'; render(); window.scrollTo(0, 0);

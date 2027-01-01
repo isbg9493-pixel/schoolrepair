@@ -368,7 +368,9 @@ function drawRooms(m) {
     /* 조사 진행: 제출해 두고 반영을 기다리는 것도 보이게 한다(반영 전에는 '확인'으로 안 세어져서 안 한 실처럼 보였다) */
     var sbd = subbedIds(), idle = [], waitN = 0;
     S.places.forEach(function (p) { var ds = roomDevs(p.n); if (!ds.length) return; var w = ds.filter(function (d) { return d.st === 'unk' && sbd[d.id]; }).length; waitN += w; if (!w && !ds.some(function (d) { return d.st !== 'unk'; })) idle.push(p.n); });
-    if (S.admin) h += '<div class="note">' + (waitN ? '📮 선생님 제출 <b>' + waitN + '대</b>가 반영을 기다려요(⚙️ 관리에서 반영). ' : '') + (idle.length ? '아직 손대지 않은 실 <b>' + idle.length + '곳</b>: ' + esc(idle.slice(0, 12).join(', ')) + (idle.length > 12 ? ' 외 ' + (idle.length - 12) + '곳' : '') : '모든 실이 조사를 시작했어요 👍') + '</div>';
+    var todo = S.admin ? roomsTodo('') : [];
+    if (S.admin) h += '<div class="note">' + (waitN ? '📮 선생님 제출 <b>' + waitN + '대</b>가 반영을 기다려요(⚙️ 관리에서 반영). ' : '') + (idle.length ? '아직 손대지 않은 실 <b>' + idle.length + '곳</b>: ' + esc(idle.slice(0, 12).join(', ')) + (idle.length > 12 ? ' 외 ' + (idle.length - 12) + '곳' : '') : '모든 실이 조사를 시작했어요 👍') +
+      (todo.length ? '<div class="row end"><button type="button" class="btn sm main" id="rsGo">🛠️ 남은 실 ' + todo.length + '곳 차례로 세팅하기</button></div>' : '') + '</div>';
     ['학급', '특별실', '일반실'].forEach(function (g) {
       var ps = S.places.filter(function (p) { return p.g === g; }); if (!ps.length) return;
       h += '<h2 class="h2 out">' + g + '</h2><div class="rooms">' + ps.map(function (p) {
@@ -382,6 +384,7 @@ function drawRooms(m) {
   }
   m.innerHTML = h;
   var inp = $('q'); inp.oninput = function () { S.q = inp.value; clearTimeout(inp._t); inp._t = setTimeout(function () { render(); var n = $('q'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 250); };
+  if ($('rsGo')) $('rsGo').onclick = function () { S.room = roomsTodo('')[0] || ''; go(S.room ? 'shoot' : 'rooms'); };
   m.querySelectorAll('[data-room]').forEach(function (b) { b.onclick = function () { openRoom(b.dataset.room); }; });
   m.querySelectorAll('[data-type]').forEach(function (b) { b.onclick = function () { openType(b.dataset.type); }; });
   m.querySelectorAll('[data-view]').forEach(function (b) { b.onclick = function () { S.view = b.dataset.view; render(); }; });
@@ -418,15 +421,104 @@ function openRoom(n) {
   var md = openModal('<h3>' + esc(n) + ' <small class="muted">' + ds.length + '대</small></h3>' +
     (S.admin && S.apv.ap[n] ? '<p class="hint">AP 번호 ' + esc(S.apv.ap[n]) + ' <span class="tag">관리자만 보임</span></p>' : '') +
     (ds.length ? '<div class="dvs">' + ds.map(function (d) { return S.admin ? '<div class="dv-del">' + devRow(d) + '<button type="button" class="btn sm ghost" data-del="' + d.id + '" aria-label="' + esc(devName(d)) + ' 지우기">🗑️</button></div>' : devRow(d); }).join('') + '</div>' : '<div class="empty"><b>📦</b>등록된 기기가 없어요</div>') +
-    (S.admin ? '<p class="hint">🗑️ 는 잘못 넣은 기기·겹치는 기기를 장부에서 지워요.</p><div class="row end"><button type="button" class="btn main" id="rShoot">📷 이 교실 기기 확인하기</button></div>' : '<p class="hint">기기를 누르면 대신 확인할 수 있어요.</p>'), { wide: true });
+    (S.admin ? '<p class="hint">🗑️ 는 잘못 넣은 기기·겹치는 기기를 장부에서 지워요.</p><div class="row end"><button type="button" class="btn main" id="rShoot">🛠️ 이 실 대신 세팅하기</button></div>' : '<p class="hint">기기를 누르면 대신 확인할 수 있어요.</p>'), { wide: true });
   /* 기기 카드를 열 땐 이 창을 닫고, 카드를 닫으면 교실 목록을 새로 그려 다시 연다(고친 내용이 바로 보이게) */
   md.el.querySelectorAll('[data-dev]').forEach(function (x) { x.onclick = function () { md.close(); S.back = function () { openRoom(n); }; openDev(x.dataset.dev); }; });
   md.el.querySelectorAll('[data-del]').forEach(function (x) { x.onclick = function () { askDelDev(x.dataset.del, function () { md.close(); openRoom(n); }); }; });
   var rs = md.el.querySelector('#rShoot'); if (rs) rs.onclick = function () { md.close(); S.room = n; go('shoot'); };
 }
 
+/* ────────────── 🛠️ 실 세팅(관리자) ────────────── */
+/** 그 실에서 아직 아무도 확인하지 않은 기기(선생님이 낸 제출은 뺀다) */
+function roomLeft(n) { var sb = subbedIds(); return roomDevs(n).filter(function (d) { return d.st === 'unk' && !sb[d.id]; }); }
+/** 목록 화면과 같은 차례(학급 → 특별실 → 일반실)로, n 다음부터 한 바퀴 돌며 확인할 기기가 남은 실 */
+function roomsTodo(n) {
+  var L = []; LOC_GROUPS.forEach(function (g) { S.places.forEach(function (p) { if (p.g === g) L.push(p.n); }); });
+  var i = L.indexOf(n) + 1;
+  return L.slice(i).concat(L.slice(0, i)).filter(function (x) { return x !== n && roomLeft(x).length; });
+}
+/** 선생님 대신 정보담당이 한 실을 통째로 세팅한다: 줄마다 한 번 눌러 확인, 남은 것 모두 확인, 없는 기기 정리, 여러 대 한꺼번에 추가, 다음 실로.
+    선생님 설정(이름·맡은 실)은 그 선생님 기기에만 있어서 여기서 건드리지 않는다 — 안 해도 장부는 채워진다 */
+function drawRoomSet(m) {
+  var n = S.room, ds = roomDevs(n), left = roomLeft(n), next = roomsTodo(n), nsub = Object.keys(S.subs).filter(function (k) { var s = S.subs[k]; return s.loc === n && !(s.dev && S.devs[s.dev]); }).length;
+  var c = ds.length - ds.filter(function (d) { return d.st === 'unk'; }).length, pc = ds.length ? Math.round(c / ds.length * 100) : 0;
+  m.innerHTML = '<section class="card rset"><div class="bar-row"><h2 class="h2">🛠️ ' + esc(n) + ' <small>' + ds.length + '대 · 확인 ' + c + '</small></h2><button type="button" class="btn sm ghost" id="chg">← 목록으로</button></div>' +
+    '<div class="bar"><u style="width:' + pc + '%"></u></div>' +
+    '<p class="hint">선생님 대신 여기서 바로 장부에 넣어요. 실제로 있는 기기는 <b>✅ 있어요</b>만 누르면 돼요. 모델·사진은 나중에 넣어도 돼요.</p>' +
+    (nsub ? '<div class="note">📮 이 실에서 선생님이 새로 추가한 기기 ' + nsub + '건이 기다려요. ⚙️ 관리에서 반영하거나 합쳐 주세요.</div>' : '') +
+    (left.length > 1 ? '<div class="row"><button type="button" class="btn main" id="rsAll">✅ 남은 ' + left.length + '대 모두 있어요</button></div>' : '') +
+    (ds.length ? '<div class="dvs rs">' + ds.map(function (d) {
+      var sb = subOf(d.id);
+      return '<div class="dv shoot"><button type="button" class="dv-open" data-dev="' + d.id + '"><span class="dv-i" aria-hidden="true">' + TYPES[d.t].i + '</span><span class="dv-m"><b>' + esc(devName(d)) + '</b><small>' + esc([d.seat || '함께 쓰는 기기', d.yr ? d.yr + '년식' : '', d.mk || d.md ? '' : '모델 모름'].filter(Boolean).join(' · ')) + '</small></span></button>' +
+        '<span class="dv-r">' + (sb ? '<button type="button" class="btn sm main" data-apply="' + sb.id + '">📮 선생님 제출 반영</button>' :
+          d.st === 'unk' ? '<button type="button" class="btn sm main" data-here="' + d.id + '">✅ 있어요</button><button type="button" class="btn sm ghost" data-gone="' + d.id + '">없어요</button>' : pill(d)) +
+          '<button type="button" class="btn sm ghost" data-shoot="' + d.id + '" aria-label="' + esc(devName(d)) + ' 사진·정보 넣기">📷 정보</button></span></div>';
+    }).join('') + '</div>' : '<div class="empty"><b>📦</b>등록된 기기가 없어요.<br>아래에서 있는 기기를 더해 주세요.</div>') +
+    '<div class="row end"><button type="button" class="btn ghost" id="rsPlace">🪑 실 이름·직책</button><button type="button" class="btn ghost" id="addNew">📷 한 대 추가</button><button type="button" class="btn" id="rsMany">➕ 여러 대 추가</button></div>' +
+    (next.length ? '<button type="button" class="btn wide ' + (left.length ? 'ghost' : 'main') + '" id="rsNext">다음 실: ' + esc(next[0]) + ' → <small>남은 실 ' + next.length + '곳</small></button>' :
+      '<p class="muted">' + (left.length ? '여기가 마지막 실이에요.' : '모든 실을 다 했어요 👍') + '</p>') + '</section>';
+  $('chg').onclick = function () { S.room = ''; S.tab = 'rooms'; render(); window.scrollTo(0, 0); };
+  $('addNew').onclick = function () { openShoot(null); };
+  $('rsMany').onclick = function () { openAddMany(n); };
+  $('rsPlace').onclick = function () { editPlace(n); };
+  if ($('rsNext')) $('rsNext').onclick = function () { S.room = next[0]; render(); window.scrollTo(0, 0); };
+  if ($('rsAll')) $('rsAll').onclick = function () {
+    var ids = left.map(function (d) { return d.id; });
+    ask(esc(n) + '의 남은 기기 ' + ids.length + '대가 모두 있나요?', '적혀 있는 정보는 그대로 두고 <b>확인됨</b>으로 바꿔요. 없는 기기가 있으면 먼저 [없어요]로 정리해 주세요.', { ok: '모두 있어요' }).then(function (v) {
+      if (!v) return;
+      ids.forEach(function (id) { if (S.devs[id] && S.devs[id].st === 'unk') DB.saveDev(id, { st: 'ok' }, 'ok', '정보담당이 대신 확인'); });
+      toast(ids.length + '대를 확인했어요 ✅'); render();
+    });
+  };
+  m.querySelectorAll('[data-here]').forEach(function (b) { b.onclick = function () { DB.saveDev(b.dataset.here, { st: 'ok' }, 'ok', '정보담당이 대신 확인'); render(); }; });
+  m.querySelectorAll('[data-gone]').forEach(function (b) { b.onclick = function () { openNotHere(b.dataset.gone); }; });
+  m.querySelectorAll('[data-shoot]').forEach(function (b) { b.onclick = function () { openShoot(b.dataset.shoot); }; });
+  m.querySelectorAll('[data-apply]').forEach(function (b) { b.onclick = function () { b.disabled = true; applySub(S.subs[b.dataset.apply]).then(function () { toast('장부에 반영했어요 ✅'); render(); }, function (e) { b.disabled = false; toast('반영하지 못했어요. ' + errWhy(e), 4500); }); }; });
+}
+/** 장부에는 있는데 그 실에 없는 기기: 어디로 갔는지에 따라 정리한다 */
+function openNotHere(id) {
+  var d = S.devs[id];
+  var md = openModal('<h3>이 기기가 없나요?</h3><p class="hint">' + esc(d.loc) + ' · ' + esc(devName(d)) + (d.seat ? ' · ' + esc(d.seat) : '') + '</p><div class="nh">' +
+    '<button type="button" class="btn wide" data-n="move">🚚 다른 실에 있어요</button><button type="button" class="btn wide" data-n="st">📦 보관 중이거나 버릴 거예요</button><button type="button" class="btn wide ghost" data-n="del">🗑️ 잘못 적힌 기기예요 (지우기)</button></div>');
+  md.el.querySelectorAll('[data-n]').forEach(function (b) { b.onclick = function () { md.close(); ({ move: function () { moveDev(id, true); }, st: function () { setStat(id, true); }, del: function () { askDelDev(id); } })[b.dataset.n](); }; });
+}
+/** 여러 대 한꺼번에 추가(관리자): 종류마다 몇 대인지만 세고, 학교에 이미 있는 모델이면 골라서 같이 넣는다 */
+function openAddMany(n) {
+  var cnt = {}, mod = {}, MAXN = 40, models = {};
+  TYPE_ORDER.forEach(function (t) {
+    var g = {}; typeDevs(t).forEach(function (d) { if (!d.mk && !d.md) return; var k = [d.mk || '', d.md || '', d.yr || ''].join('|'); (g[k] = g[k] || { mk: d.mk, md: d.md, yr: d.yr, n: 0 }).n++; });
+    models[t] = Object.keys(g).map(function (k) { return g[k]; }).sort(function (a, b) { return b.n - a.n; }).slice(0, 30); cnt[t] = 0;
+  });
+  var md = openModal('<h3>➕ ' + esc(n) + '에 여러 대 추가</h3><p class="hint">장부 목록에 없는 기기만 세어 주세요. 바로 <b>확인됨</b>으로 들어가요.</p><div id="amB"></div>', { wide: true });
+  function draw() {
+    var sum = 0; TYPE_ORDER.forEach(function (t) { sum += cnt[t]; });
+    var b = md.el.querySelector('#amB');
+    b.innerHTML = '<div class="am">' + TYPE_ORDER.map(function (t) {
+      var has = roomDevs(n).filter(function (d) { return d.t === t; }).length;
+      return '<div class="am-r' + (cnt[t] ? ' on' : '') + '"><span class="am-l">' + TYPES[t].i + ' <b>' + TYPES[t].l + '</b>' + (has ? ' <small class="muted">지금 ' + has + '대</small>' : '') + '</span>' +
+        '<span class="am-c"><button type="button" class="btn" data-d="-1" data-t="' + t + '" aria-label="' + TYPES[t].l + ' 한 대 빼기"' + (cnt[t] ? '' : ' disabled') + '>−</button><b aria-live="polite">' + cnt[t] + '</b><button type="button" class="btn" data-d="1" data-t="' + t + '" aria-label="' + TYPES[t].l + ' 한 대 더하기"' + (cnt[t] < MAXN ? '' : ' disabled') + '>＋</button></span>' +
+        (cnt[t] && models[t].length ? '<select data-m="' + t + '" aria-label="' + TYPES[t].l + ' 모델"><option value="">모델은 나중에 (선택)</option>' + models[t].map(function (x, i) { return '<option value="' + i + '"' + (mod[t] === i ? ' selected' : '') + '>' + esc([x.mk, x.md].filter(Boolean).join(' ') + (x.yr ? ' · ' + x.yr + '년' : '')) + '</option>'; }).join('') + '</select>' : '') + '</div>';
+    }).join('') + '</div><div class="row end"><button type="button" class="btn main big" id="amOk"' + (sum ? '' : ' disabled') + '>' + (sum ? sum + '대 ' : '') + '장부에 넣기</button></div>';
+    b.querySelectorAll('[data-d]').forEach(function (x) { x.onclick = function () {
+      var t = x.dataset.t, d = x.dataset.d; cnt[t] = Math.max(0, Math.min(MAXN, cnt[t] + Number(d))); draw();
+      var f = md.el.querySelector('[data-t="' + t + '"][data-d="' + d + '"]'); if (f && !f.disabled) f.focus();
+    }; });
+    b.querySelectorAll('[data-m]').forEach(function (x) { x.onchange = function () { mod[x.dataset.m] = x.value === '' ? null : Number(x.value); }; });
+    b.querySelector('#amOk').onclick = function () {
+      this.disabled = true;
+      TYPE_ORDER.forEach(function (t) {
+        var x = mod[t] != null ? models[t][mod[t]] : null;
+        for (var i = 0; i < cnt[t]; i++) { var d = { t: t, loc: n, st: 'ok' }; if (x) ['mk', 'md', 'yr'].forEach(function (k) { if (x[k]) d[k] = x[k]; }); DB.addDev(d); }
+      });
+      md.close(); toast(sum + '대를 넣었어요 ✅'); render();
+    };
+  }
+  draw();
+}
+
 /* ────────────── 📷 촬영 ────────────── */
 function drawShoot(m) {
+  if (S.admin && S.room) return drawRoomSet(m);   // 관리자는 실 세팅 화면으로
   if (!S.room) {
     var h = '<section class="card"><h2 class="h2"><em class="stp">1</em> 어느 교실인가요?</h2>';
     ['학급', '특별실', '일반실'].forEach(function (g) {
@@ -762,7 +854,8 @@ function editDev(id) {
     DB.saveDev(id, p, 'edit', ch.join(', ')).then(function () { md.close(); toast('저장했어요'); render(); openDev(id); });
   };
 }
-function moveDev(id) {
+/* quiet = 실 세팅 화면에서 부를 때: 끝나고 기기 카드를 열지 않는다 */
+function moveDev(id, quiet) {
   var d = S.devs[id];
   var md = openModal('<h3>🚚 어디로 옮기나요?</h3><p class="hint">지금: ' + esc(d.loc || '보관함') + '</p>' + ['학급', '특별실', '일반실'].map(function (g) {
     return '<h4 class="h4">' + g + '</h4><div class="chips sm">' + S.places.filter(function (p) { return p.g === g; }).map(function (p) { return '<button type="button" class="chip' + (p.n === d.loc ? ' on' : '') + '" data-to="' + esc(p.n) + '">' + esc(p.n) + '</button>'; }).join('') + '</div>';
@@ -770,7 +863,7 @@ function moveDev(id) {
   md.el.querySelectorAll('[data-to]').forEach(function (b) {
     b.onclick = function () {
       var to = b.dataset.to; if (to === d.loc) { md.close(); return; }
-      DB.saveDev(id, { loc: to, seat: '' }, 'move', (d.loc || '보관함') + ' → ' + to).then(function () { md.close(); toast(to + '(으)로 옮겼어요'); render(); openDev(id); });
+      DB.saveDev(id, { loc: to, seat: '' }, 'move', (d.loc || '보관함') + ' → ' + to).then(function () { md.close(); toast(to + '(으)로 옮겼어요'); render(); if (!quiet) openDev(id); });
     };
   });
 }
@@ -795,14 +888,14 @@ function seatDev(id) {
   md.el.querySelector('#sNone').onclick = function () { save(''); };
   md.el.querySelector('#sOk').onclick = function () { var v = md.el.querySelector('#sNew').value.trim(); if (!v) { toast('자리 이름을 적어 주세요'); md.el.querySelector('#sNew').focus(); return; } save(v); };
 }
-function setStat(id) {
+function setStat(id, quiet) {
   var d = S.devs[id];
   var md = openModal('<h3>상태 바꾸기</h3><div class="chips">' + Object.keys(DSTAT).map(function (k) { return '<button type="button" class="chip' + (k === d.st ? ' on' : '') + '" data-st="' + k + '">' + DSTAT[k].l + '</button>'; }).join('') + '</div>' +
     '<p class="hint">불용 완료로 바꾸면 현황 숫자에서 빠지고, 기록은 남아요.</p>');
   md.el.querySelectorAll('[data-st]').forEach(function (b) {
     b.onclick = function () {
       var k = b.dataset.st; md.close(); if (k === d.st) return;
-      var run = function () { DB.saveDev(id, { st: k }, 'st', DSTAT[d.st].l + ' → ' + DSTAT[k].l).then(function () { toast('바꿨어요'); render(); openDev(id); }); };
+      var run = function () { DB.saveDev(id, { st: k }, 'st', DSTAT[d.st].l + ' → ' + DSTAT[k].l).then(function () { toast('바꿨어요'); render(); if (!quiet) openDev(id); }); };
       if (k === 'gone') ask('불용 완료로 바꿀까요?', esc(devName(d)) + ' — 현황에서 빠져요. 나중에 다시 되돌릴 수 있어요.', { ok: '불용 완료' }).then(function (v) { if (v) run(); }); else run();
     };
   });

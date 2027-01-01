@@ -273,3 +273,19 @@ a.btn.sm{text-decoration:none}
 .sg-alert small{font-size:13px;font-weight:700;color:var(--sub)}
 .sg-todo{border:2px solid var(--main)}
 .rq-next{font-weight:800;color:var(--main)}
+
+/* 실 세팅(관리자) */
+.rset{display:flex;flex-direction:column;gap:14px}
+.rset>*{margin:0}
+.rs .dv-m small{white-space:normal}
+.nh{display:grid;gap:10px;margin-top:12px}
+.am{display:grid;gap:8px;margin:10px 0}
+.am-r{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 12px;border-radius:14px;background:var(--soft2);border:1.5px solid var(--line)}
+.am-r.on{border-color:var(--main)}
+.am-l{flex:1 1 140px;font-size:16px}
+.am-l small{font-size:13px}
+.am-c{display:flex;align-items:center;gap:6px}
+.am-c .btn{width:48px;min-height:44px;padding:0;font-size:20px}
+.am-c b{min-width:34px;text-align:center;font-size:19px;font-variant-numeric:tabular-nums}
+.am-r select{flex:1 1 100%}
+@media (min-width:700px){.am{grid-template-columns:1fr 1fr;align-items:start}}

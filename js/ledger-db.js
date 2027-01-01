@@ -66,7 +66,7 @@
       var a = []; if (v) (Array.isArray(v) ? v : Object.keys(v).map(function (k) { return v[k]; })).forEach(function (p) { if (p && p.n) a.push({ n: p.n, g: p.g || '특별실', seats: p.seats ? (Array.isArray(p.seats) ? p.seats : Object.keys(p.seats).map(function (k) { return p.seats[k]; })).filter(Boolean) : [] }); });
       S.places = a.sort(function (x, y) { return natCmp(x.n, y.n); }); SNAP.places = canon(placesOut()); got.places = 1; ready();
     }, denied);
-    FB.on('ldg/round', function (v) { S.round = v && v.y ? { y: Number(v.y), at: Number(v.at) || 0 } : null; if (started) render(); }, function () {});   // 예전 규칙이면 못 읽는다 → 학년도 조사 없이 그대로 쓴다
+    FB.on('ldg/round', function (v) { setRoundState(v); if (started) render(); }, function () {});   // 예전 규칙이면 못 읽는다 → 학년도 조사 없이 그대로 쓴다
     FB.on('ldg/life', function (v) {
       var L = JSON.parse(JSON.stringify(DEF_LIFE)); v = v || {};
       Object.keys(v).forEach(function (t) { if (L[t] && v[t]) { L[t].y = Number(v[t].y) || 0; L[t].ok = !!v[t].ok; if (v[t].src) L[t].src = v[t].src; } });
@@ -214,7 +214,7 @@
     },
     /** 수리 요청 화면의 장소 목록 = 장부 실 목록의 사본 */
     saveLocs: function (t) { return FB.update('config', { locs: t, at: FB.now() }); },
-    setRound: function (r) { return FB.set('ldg/round', { y: r.y, at: r.at }); },
+    setRound: function (r) { return r ? FB.set('ldg/round', { y: r.y, at: r.at }) : FB.remove('ldg/round'); },
     /** 관리자가 고친 것 쓰기: 서버에서 받은 모습과 달라진 기록만 골라 한 번에 */
     commit: function () {
       if (!S.isAdmin) return Promise.resolve();

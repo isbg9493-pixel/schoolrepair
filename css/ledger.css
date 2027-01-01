@@ -289,3 +289,12 @@ a.btn.sm{text-decoration:none}
 .am-c b{min-width:34px;text-align:center;font-size:19px;font-variant-numeric:tabular-nums}
 .am-r select{flex:1 1 100%}
 @media (min-width:700px){.am{grid-template-columns:1fr 1fr;align-items:start}}
+
+/* 새 학년도 준비 중 */
+.prep{display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center;padding:40px 20px}
+.prep>*{margin:0}
+.prep p{font-size:16px;line-height:1.7;word-break:keep-all}
+.prep-i{font-size:60px;line-height:1}
+.prep-a{scroll-margin-top:130px;border:2px solid var(--main)}
+.prep-a li{margin:10px 0}
+.prep-a li .row{margin-top:8px}

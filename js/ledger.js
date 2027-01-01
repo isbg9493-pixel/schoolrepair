@@ -91,6 +91,7 @@ if (typeof module !== 'undefined') module.exports = { lifeOf: lifeOf, addYears: 
 var S = {
   devs: {}, places: [], loans: {}, subs: {}, reqs: {}, reps: [], logs: {}, life: JSON.parse(JSON.stringify(DEF_LIFE)),
   apv: { ap: {}, pv: {} },            // 관리자만 받는 값: 실별 AP 번호, PC별 프라이버시아이
+  prep: null,                        // 새 학년도 준비 중 {y} — 학급 이름을 바꾸는 동안. 이때 round 는 지난 조사 그대로
   round: null,                       // 학년도 조사 {y: 2027, at} — 없으면 처음 조사(조사 자료 확인)
   photos: { dev: {}, sub: {} },      // 한 번 받은 사진은 여기 둔다
   sigs: {},                           // 한 번 받은 서명(신청 id → PNG data URL). 서버에서는 본인과 관리자만 읽는다
@@ -128,14 +129,17 @@ var DB = {
     if (s.dev) (S.logs[s.dev] = S.logs[s.dev] || []).push({ at: s.at, who: s.who, a: 'sub' });
     return DB.R ? DB.R.addSub(s, photos) : Promise.resolve();
   },
-  /** 새 학년도 조사 시작(관리자): 기기 정보는 그대로 두고 '확인됨'만 '미확인'으로 돌린다 → 각 실에서 올해도 있는지 다시 확인.
+  /** 새 학년도 준비 시작·그만두기(관리자): 학급 이름을 바꾸는 동안 선생님 🏠 내 교실에는 '작업 중' 안내만 보인다.
+      기기 상태는 아직 그대로라 그만두면 원래대로 돌아간다 */
+  startPrep: function (y) { return DB.putRound({ y: y, at: -(S.round ? S.round.y : 0) }); },
+  stopPrep: function () { return DB.putRound(S.round ? { y: S.round.y, at: 1 } : null); },
+  /** 조사 열기(관리자): 기기 정보는 그대로 두고 '확인됨'만 '미확인'으로 돌린다 → 각 실에서 올해도 있는지 다시 확인.
       보관·불용 검토·불용 완료는 건드리지 않는다. 돌려놓은 대수를 돌려준다 */
-  startRound: function (y) {
-    var n = 0, at = nowMs();
-    all().forEach(function (d) { if (d.st === 'ok') { d.st = 'unk'; d.up = at; n++; } });
-    S.round = { y: y, at: at };
-    return (DB.R ? DB.R.setRound(S.round) : Promise.resolve()).then(function () { return n; });
+  openRound: function (y) {
+    var at = nowMs();
+    return DB.putRound({ y: y, at: at }).then(function () { var n = 0; all().forEach(function (d) { if (d.st === 'ok') { d.st = 'unk'; d.up = at; n++; } }); return n; });
   },
+  putRound: function (r) { return (DB.R ? DB.R.setRound(r) : Promise.resolve()).then(function () { setRoundState(r); }); },
   /** '여기 있어요'만 확인(선생님): 바로 확인됨. 예전 규칙이라 거절되면 빈 제출로 바꿔 보낸다 */
   confirmDev: function (id, who) {
     var d = S.devs[id], at = nowMs(), old = d.st; d.st = 'ok';
@@ -266,7 +270,8 @@ function render() {
   if (S.isAdmin) { settleKeeps(); DB.commit(); }   // 관리자가 고친 것을 서버에 쓴다(바뀐 것만). 서명이 끝난 계속 대여는 그 전에 마무리한다
   /* 학년도가 바뀌면 반·맡은 실도 바뀌므로 설정을 한 번 다시 확인받는다(예전 값은 채워 둔다) */
   var newYear = !!(S.me && S.round && S.me.ry !== S.round.y);
-  var setup = !S.admin && (!S.me || S.editMe || newYear), tabs = S.admin ? TABS_A : TABS_T;
+  var prep = !S.admin && S.prep && (S.tab !== 'nb' || !S.me);   // 학급 이름이 바뀌는 중이라 반을 고르거나 기기를 확인하면 안 된다
+  var setup = !S.admin && !prep && (!S.me || S.editMe || newYear), tabs = S.admin ? TABS_A : TABS_T;
   if (!tabs.some(function (t) { return t[0] === S.tab; }) && !(S.admin && S.tab === 'shoot' && S.room)) S.tab = S.admin && S.tab === 'shoot' ? 'rooms' : tabs[0][0];
   /* 관리자가 할 일 = 승인 대기(new) + 서명이 끝나 건네주기·받기를 기다리는 것(sg). 서명 대기(ok)는 선생님 차례라 세지 않는다 */
   var mineTodo = function (r) { return r.st === 'new' || r.st === 'sg'; };
@@ -280,10 +285,15 @@ function render() {
   }).join('');
   nav.querySelectorAll('button').forEach(function (b) { b.onclick = function () { go(b.dataset.tab); }; });
   if (!S.admin && !S.places.length) { nav.classList.add('hidden'); m.innerHTML = '<div class="empty"><b>🧰</b>아직 준비 중이에요.<br>정보담당 선생님이 기기 목록을 넣으면 쓸 수 있어요.</div>'; return; }
+  if (prep) { S.draft = null; S.editMe = false; drawPrep(m); return; }
   if (setup) { drawSetup(m); return; }
   ({ mine: drawMine, home: drawHome, rooms: drawRooms, shoot: drawShoot, nb: drawNb, admin: drawAdmin })[S.tab](m);
   if (S.tab !== 'mine') bindDevs(m); else m.querySelectorAll('.dv-open[data-dev]').forEach(function (b) { b.onclick = function () { openDev(b.dataset.dev); }; });
   loadPhotos(m);
+  if (S.admin && S.prep && S.tab !== 'admin') {   // 준비해 놓고 잊으면 선생님 화면이 계속 닫혀 있다 → 어느 탭에서든 알린다
+    m.insertAdjacentHTML('afterbegin', '<button type="button" class="sg-alert" id="prepAlert">🛠️ ' + S.prep.y + '학년도 준비 중 — 선생님 내 교실이 닫혀 있어요<small>눌러서 이어 하기</small></button>');
+    $('prepAlert').onclick = function () { go('admin'); $('roundCard').scrollIntoView({ block: 'start' }); };
+  }
   /* ✍️ 서명 알림: 승인된 신청이 있으면 어느 탭에서든 맨 위에 띠를 보여 준다(휴대폰 알림은 보낼 수 없어서 화면을 열었을 때 눈에 띄게) */
   if (nSign && S.tab !== 'nb') {
     m.insertAdjacentHTML('afterbegin', '<button type="button" class="sg-alert" id="sgAlert">✍️ 서명할 것이 ' + nSign + '건 있어요<small>눌러서 서명하기</small></button>');
@@ -1554,6 +1564,33 @@ function mySubsCard(shown) {
   }).join('') + '</div></section>';
 }
 
+/* ────────────── 🗓️ 새 학년도: 준비(prep) → 조사 열기(round) ────────────── */
+/** 서버의 ldg/round {y, at} 풀기. at > 0 = 조사를 연 시각, at ≤ 0 = 준비 중(-at = 지난 조사 학년도, 없으면 0).
+    새 칸을 만들지 않은 것은 보안 규칙을 다시 게시하지 않으려고. 준비 중에는 round 가 지난 조사라서 선생님에게 반을 다시 묻지 않는다 */
+function setRoundState(v) {
+  var y = v && Number(v.y), at = v ? Number(v.at) || 0 : 0; S.prep = null; S.round = null;
+  if (!y) return;
+  if (at > 0) { S.round = { y: y, at: at }; return; }
+  S.prep = { y: y }; if (at < 0) S.round = { y: -at, at: 1 };
+}
+/** 준비 중에 선생님이 보는 화면. 수리 요청과 (전에 설정한 선생님의) 노트북은 그대로 쓸 수 있다 */
+function drawPrep(m) {
+  m.innerHTML = '<section class="card prep"><div class="prep-i" aria-hidden="true">🛠️</div><h2 class="h2">정보담당이 작업 중이에요</h2>' +
+    '<p><b>' + S.prep.y + '학년도</b> 교실과 학급을 새로 맞추고 있어요.<br>준비가 끝나면 이 화면이 저절로 열려요.</p>' +
+    '<p class="muted">고장 난 기기가 있으면 수리 요청은 지금도 보내실 수 있어요.</p><a class="btn main big" href="' + esc(pageURL('index.html')) + '">🔧 수리 요청하기</a></section>';
+}
+/** ⚙️ 관리의 학년도 카드: 평소에는 [준비 시작], 준비 중에는 할 일 순서와 [조사 열기] */
+function drawRoundCard() {
+  var P = S.prep, R = S.round;
+  if (P) return '<section class="card prep-a" id="roundCard"><h2 class="h2">🗓️ ' + P.y + '학년도 준비 중</h2><p class="hint">선생님 내 교실에는 지금 “정보담당이 작업 중이에요” 안내가 보여요. 차례대로 하고 마지막에 조사를 열어 주세요.</p>' +
+    '<ol class="steps-ol"><li><b>학급 이름 바꾸기</b> — 교실마다 올해 쓰는 학급 이름으로<div class="row"><button type="button" class="btn main" id="clsMap">🏫 학급 이름 한꺼번에 바꾸기</button></div></li>' +
+    '<li><b>바뀐 실 고치기</b> — 늘거나 없어진 실은 위의 실·직책 목록에서</li>' +
+    '<li><b>조사 열기</b> — 선생님이 올해 반을 고르고 기기를 확인해요<div class="row"><button type="button" class="btn acc" id="prepOpen">' + P.y + '학년도 조사 열기</button><button type="button" class="btn ghost" id="prepNo">준비 그만두기</button></div></li></ol></section>';
+  return '<section class="card" id="roundCard"><h2 class="h2">🗓️ 학년도 조사</h2><p class="hint">' + (R ? '지금은 <b>' + R.y + '학년도</b> 조사 중이에요' + (R.at > 1e12 ? ' (' + fmtFull(R.at) + ' 시작)' : '') + '. ' : '아직 학년도 조사를 시작한 적이 없어요(처음 조사 자료를 확인하는 중). ') +
+    '새 학년도에는 <b>준비 시작 → 학급 이름 바꾸기 → 조사 열기</b> 순서로 해요. 준비하는 동안 선생님 내 교실에는 작업 중 안내가 보여요. 기기 정보(모델·사진·이력)는 그대로 이어지고, 조사를 열 때 확인됨만 미확인으로 돌아가요. 준비를 시작할 때 지금 장부를 CSV로 내려받아 둬요.</p>' +
+    '<div class="row end"><button type="button" class="btn" id="clsMap">🏫 학급 이름 한꺼번에 바꾸기</button><button type="button" class="btn main" id="roundGo">새 학년도 준비 시작</button></div></section>';
+}
+
 /* ────────────── ⚙️ 관리 ────────────── */
 function drawAdmin(m) {
   var subs = Object.keys(S.subs).map(function (k) { return S.subs[k]; }).sort(function (a, b) { return a.at - b.at; });
@@ -1571,9 +1608,7 @@ function drawAdmin(m) {
         '<small class="muted">' + esc(s.who) + ' · ' + fmtFull(s.at) + '</small><div class="row">' + (s.pn > 1 ? '<button type="button" class="btn sm" data-shots="' + s.id + '">📷 사진 ' + s.pn + '장 보기</button>' : '') + (!s.dev ? '<button type="button" class="btn sm" data-merge="' + s.id + '">🔗 있던 기기에 합치기</button>' : '') + '<button type="button" class="btn sm main" data-ok="' + s.id + '">' + (s.dev ? '장부에 반영' : '새 기기로 반영') + '</button><button type="button" class="btn sm ghost" data-no="' + s.id + '">돌려보내기</button></div></div></div>';
     }).join('') + '</div>' : '<div class="empty"><b>📭</b>기다리는 제출이 없어요</div>') + '</section>' +
     drawPlacesCard() +
-    '<section class="card"><h2 class="h2">🗓️ 학년도 조사</h2><p class="hint">' + (S.round ? '지금은 <b>' + S.round.y + '학년도</b> 조사 중이에요 (' + fmtFull(S.round.at) + ' 시작). ' : '아직 학년도 조사를 시작한 적이 없어요(처음 조사 자료를 확인하는 중). ') +
-      '새 학년도 조사를 시작하면 기기 정보(위치·모델·사진·이력)는 그대로 두고 <b>확인됨 → 미확인</b>으로만 돌려요. 선생님은 우리 반·맡은 실을 다시 고르고, 작년 기기는 ✅ 올해도 있어요, 새 기기는 ➕ 기기 추가로 넣어요. 시작할 때 지금 장부를 CSV로 한 번 내려받아 둬요.</p>' +
-      '<div class="row end"><button type="button" class="btn" id="clsMap">🏫 학급 이름 한꺼번에 바꾸기</button><button type="button" class="btn" id="roundGo">새 학년도 조사 시작</button></div></section>' +
+    drawRoundCard() +
     '<section class="card"><h2 class="h2">내용연수 표</h2><p class="hint">조달청 고시 「내용연수」 별표 1의 숫자예요. 고시가 바뀌면 여기만 고치면 돼요. <i class="tag">확인 전</i>은 품목 분류에 따라 달라질 수 있는 종류, 0은 아직 안 넣은 종류예요.</p><div class="lifes">' +
       TYPE_ORDER.map(function (t) { var L = S.life[t] || { y: 0 }; return '<label class="lf"><span>' + TYPES[t].i + ' ' + TYPES[t].l + (L.ok ? '' : ' <i class="tag">확인 전</i>') + '</span><input type="number" inputmode="numeric" min="0" max="30" data-life="' + t + '" value="' + (L.y || 0) + '" aria-label="' + TYPES[t].l + ' 내용연수"><em>년</em></label>'; }).join('') + '</div>' +
       '<details class="more"><summary>근거 보기</summary><ul class="life-src">' + TYPE_ORDER.filter(function (t) { return (S.life[t] || {}).src; }).map(function (t) { var L = S.life[t], n = (DEF_LIFE[t] || {}).note; return '<li><b>' + TYPES[t].l + '</b> ' + esc(L.src) + (n ? '<br><span class="muted">' + esc(n) + '</span>' : '') + '</li>'; }).join('') + '</ul><p class="hint">불용 결정 전에는 K-에듀파인 물품대장의 내용연수와 현행 조달청 고시를 꼭 다시 확인해 주세요. 지나도 쓸 수 있으면 계속 쓰는 것이 원칙이에요.</p></details>' +
@@ -1619,15 +1654,24 @@ function drawAdmin(m) {
   }
   var sorted = all().sort(function (a, b) { return natCmp(a.loc || 'ㅎ', b.loc || 'ㅎ') || TYPE_ORDER.indexOf(a.t) - TYPE_ORDER.indexOf(b.t); });
   $('clsMap').onclick = openClassMap;
-  $('roundGo').onclick = function () {
-    var now = new Date(), def = S.round ? S.round.y + 1 : now.getFullYear() + (now.getMonth() >= 9 ? 1 : 0), nOk = all().filter(function (d) { return d.st === 'ok'; }).length;
-    ask('새 학년도 조사를 시작할까요?', '몇 학년도인지 숫자로 적어 주세요. 확인됨 ' + nOk + '대가 미확인으로 돌아가요. 기기 정보는 지워지지 않지만 되돌리는 단추는 없어요.', { input: '예: ' + def, need: true, max: 4, ok: '조사 시작', danger: true }).then(function (v) {
+  if ($('roundGo')) $('roundGo').onclick = function () {
+    var now = new Date(), def = S.round ? S.round.y + 1 : now.getFullYear() + (now.getMonth() >= 9 ? 1 : 0);
+    ask('새 학년도 준비를 시작할까요?', '몇 학년도인지 숫자로 적어 주세요. 조사를 열 때까지 선생님 <b>내 교실</b>에는 “정보담당이 작업 중이에요” 안내만 보여요. 수리 요청은 평소처럼 돼요.', { input: '예: ' + def, value: String(def), need: true, max: 4, ok: '준비 시작' }).then(function (v) {
       if (!v) return;
       var y = Math.round(Number(String(v).trim()));
       if (!(y >= 2024 && y <= 2100)) { toast('학년도를 4자리 숫자로 적어 주세요'); return; }
       if (S.round && y <= S.round.y) { toast('지금(' + S.round.y + ')보다 뒤 학년도여야 해요'); return; }
-      csv(sorted, '기기장부_' + (S.round ? S.round.y + '학년도_마감' : '조사전') + '_' + ymd(new Date()) + '.csv');   // 돌리기 전 모습을 남긴다
-      DB.startRound(y).then(function (n) { toast(y + '학년도 조사를 시작했어요. ' + n + '대를 다시 확인해요'); render(); }, function (e) { toast('시작하지 못했어요. ' + errWhy(e), 4500); });
+      csv(sorted, '기기장부_' + (S.round ? S.round.y + '학년도_마감' : '조사전') + '_' + ymd(new Date()) + '.csv');   // 이름을 바꾸기 전 모습을 남긴다
+      DB.startPrep(y).then(function () { toast(y + '학년도 준비를 시작했어요. 이제 학급 이름을 바꿔 주세요', 4000); render(); }, function (e) { toast('시작하지 못했어요. ' + errWhy(e), 4500); });
+    });
+  };
+  if ($('prepNo')) $('prepNo').onclick = function () {
+    ask('준비를 그만둘까요?', '선생님 내 교실이 다시 열려요. 이미 바꾼 학급 이름은 그대로 남아요.', { ok: '그만두기' }).then(function (v) { if (v) DB.stopPrep().then(function () { toast('준비를 그만뒀어요'); render(); }, function (e) { toast('바꾸지 못했어요. ' + errWhy(e), 4500); }); });
+  };
+  if ($('prepOpen')) $('prepOpen').onclick = function () {
+    var y = S.prep.y, nOk = all().filter(function (d) { return d.st === 'ok'; }).length, cls = S.places.filter(function (p) { return p.g === '학급'; }).map(function (p) { return p.n; });
+    ask(y + '학년도 조사를 열까요?', '<b>올해 학급 이름이 맞는지 마지막으로 봐 주세요.</b><br>' + esc(cls.join(' · ')) + '<br><br>열면 확인됨 ' + nOk + '대가 미확인으로 돌아가고, 선생님 내 교실이 열려요. 기기 정보는 지워지지 않지만 <b>되돌리는 단추는 없어요.</b>', { ok: '조사 열기', danger: true }).then(function (v) {
+      if (v) DB.openRound(y).then(function (n) { toast(y + '학년도 조사를 열었어요. ' + n + '대를 다시 확인해요', 4000); render(); }, function (e) { toast('열지 못했어요. ' + errWhy(e), 4500); });
     });
   };
   $('csvAll').onclick = function () { csv(sorted, '기기장부_' + ymd(new Date()) + '.csv'); };

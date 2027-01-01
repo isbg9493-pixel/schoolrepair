@@ -3,7 +3,8 @@
  *
  *  ✍️ 요청하기: 장소 → 기기 → 증상(여러 개, 고르면 💡 해 볼 것 표시) → 자세히·사진(선택) → 급함 → 이름 → 보내기
  *     - 같은 장소·같은 기기에 열린 요청이 있으면 '이미 접수된 건' 안내(그래도 보낼 수는 있음)
- *     - 주소 ?loc=5학년%201반 이면 장소를 미리 골라 둔다(교실 문에 붙이는 QR용)
+ *     - 주소 ?loc=5학년%201반 이면 장소를 미리 골라 둔다(교실 문에 붙이는 QR용). 장부에서 올 때는 &dev=pc&did=기기번호 도 붙는다
+ *     - 장소와 기기를 고르면 장부(ldg/devs)에 있는 그 실의 기기를 보여 주고 고르게 한다(선택). 고르면 reqs.did 로 붙어 장부의 수리 기록에 쌓인다
  *  📋 내 요청: 🚚 진행 중 + 🗂️ 지난 기록(종결·반려·취소, 10건씩 더 보기). 이 기기에서 낸 요청(uid). 완료된 건은 [해결됐어요] / [아직 안 돼요(재요청)], 접수 상태면 [취소]
  *     - 기기를 바꿨거나 기록이 지워져 uid 가 바뀌면 '같은 이름으로 낸 요청'을 보기 전용으로 보여 준다
  *  (🏫 전체 현황 탭은 2026-12-29 선생님 화면에서 뺐다. 같은 고장을 또 내지 않게 하는 일은 요청하기의 '이미 접수된 건' 안내가 맡는다.
@@ -20,12 +21,65 @@ var T = {
   tab: 'write',
   name: store('rp_name') || '',
   F: null,                  // 요청 폼 상태
+  devs: null,               // 장부 기기(ldg/devs) — 장소를 고르면 한 번만 받는다. null 아직, {} 없음·못 읽음
   sending: false
 };
 
 function newForm() {
-  var q = new URLSearchParams(location.search).get('loc') || '';
-  return { loc: q, locFree: false, locD: '', dev: '', syms: [], txt: '', urg: false, photos: [], busy: 0 };
+  var u = new URLSearchParams(location.search), first = !T.used;
+  /* dev·did 는 처음 한 번만 쓴다('하나 더 요청하기'에서 같은 기기가 또 골라져 있으면 헷갈린다) */
+  return { loc: u.get('loc') || '', locFree: false, locD: '', dev: first && u.get('dev') || '', did: first && u.get('did') || '', dk: false, pickAll: false,
+    syms: [], txt: '', urg: false, photos: [], busy: 0 };
+}
+
+/* ── 장부에서 기기 고르기(선택) ── */
+function needDevs() {
+  if (T.devs || T.devsWait) return;
+  T.devsWait = true;
+  FB.get('ldg/devs').then(function (v) { T.devs = v || {}; }, function (e) { console.warn('[장부]', e); T.devs = {}; })   // 못 읽으면 고르기 없이 예전처럼
+    .then(function () { if (T.tab === 'write' && $('pickBox')) { drawPick(); dupCheck(); drawSum(); } });
+}
+/** 고른 장소·종류에 맞는 장부 기기 → [{id, a(굵은 글), b(작은 글)}]. 불용 완료는 뺀다 */
+function pickList() {
+  var F = T.F, k = locKey(F.loc); if (!T.devs || !k || !F.dev) return [];
+  var seen = {}, out = Object.keys(T.devs).filter(function (id) {
+    var d = T.devs[id]; return d && d.loc && d.st !== 'gone' && (TYPES[d.t] || TYPES.etc).rep === F.dev && locKey(d.loc) === k;
+  }).map(function (id) {
+    var d = T.devs[id], m = [d.mk, d.md].filter(Boolean).join(' '), t = (TYPES[d.t] || TYPES.etc).l;
+    var a = d.seat || (d.no ? t + ' ' + d.no + '번' : '') || m || t, b = a === m ? '' : m;
+    return { id: id, a: a, b: b, sn: d.sn ? String(d.sn).slice(-4) : '' };
+  }).sort(function (x, y) { return natCmp(x.a, y.a) || natCmp(x.b, y.b) || natCmp(x.id, y.id); });
+  var cnt = {}; out.forEach(function (o) { var w = o.a + '|' + o.b; cnt[w] = (cnt[w] || 0) + 1; });
+  out.forEach(function (o) {   // 똑같아 보이는 기기는 시리얼 끝자리, 그것도 없으면 차례 번호로 가른다
+    var w = o.a + '|' + o.b; if (cnt[w] < 2) return;
+    seen[w] = (seen[w] || 0) + 1; o.b = [o.b, o.sn ? 'S/N …' + o.sn : '(' + seen[w] + ')'].filter(Boolean).join(' ');
+  });
+  return out;
+}
+function picked() { var F = T.F; return F.did ? pickList().filter(function (o) { return o.id === F.did; })[0] || null : null; }
+function drawPick() {
+  var box = $('pickBox'), F = T.F; if (!box) return;
+  var L = pickList(), MAX = 12;
+  if (T.devs && F.did && !picked()) F.did = '';              // 장소·종류가 바뀌었거나 장부에서 없어진 기기
+  if (!L.length) { box.innerHTML = ''; return; }
+  if (L.length === 1 && !F.did && !F.dk) F.did = L[0].id;    // 한 대뿐이면 미리 골라 둔다(아니면 바꿀 수 있다)
+  var idx = L.map(function (o) { return o.id; }).indexOf(F.did), all = F.pickAll || L.length <= MAX + 2 || idx >= MAX;
+  box.innerHTML = '<div class="pick"><div class="pick-h">이 중에 어떤 기기인가요? <small>선택 · 몰라도 괜찮아요</small></div><div class="chips">' +
+    (all ? L : L.slice(0, MAX)).map(function (o) {
+      var on = o.id === F.did;
+      return '<button type="button" class="chip pk' + (on ? ' on' : '') + '" data-pk="' + esc(o.id) + '" aria-pressed="' + on + '">' + esc(o.a) + (o.b ? '<small>' + esc(o.b) + '</small>' : '') + '</button>';
+    }).join('') +
+    (all ? '' : '<button type="button" class="chip add" data-pkall>나머지 ' + (L.length - MAX) + '대 더 보기</button>') +
+    '<button type="button" class="chip add' + (F.did ? '' : ' on') + '" data-pk="" aria-pressed="' + !F.did + '">🤷 잘 모르겠어요 · 여기 없어요</button></div></div>';
+  box.querySelectorAll('[data-pk]').forEach(function (b) { b.onclick = function () { F.did = b.dataset.pk; F.dk = !F.did; drawPick(); dupCheck(); drawSum(); }; });
+  var m = box.querySelector('[data-pkall]'); if (m) m.onclick = function () { F.pickAll = true; drawPick(); };
+}
+/** 요청에 남길 자세한 위치: 선생님이 적은 것 + 고른 기기. 기사님 화면·텔레그램에 그대로 나온다(60자) */
+function locDOut() {
+  var p = picked(), me = T.F.locD.trim(), dv = p ? [p.a, p.b].filter(Boolean).join(' · ') : '';
+  if (!dv) return me.slice(0, 60);
+  if (!me) return dv.slice(0, 60);
+  return (me.slice(0, Math.max(20, 57 - dv.length)) + ' · ' + dv).slice(0, 60);
 }
 
 fbReady.then(function (FB) {
@@ -82,6 +136,11 @@ function render(soft) {
 /* ────────────────────────────── ✍️ 요청하기 ────────────────────────────── */
 function renderWrite() {
   var F = T.F, cfg = T.cfg;
+  if (F.loc && !F.locFree && cfg.locs.indexOf(F.loc) < 0) {   // 예전에 인쇄한 QR: 띄어쓰기·괄호만 다르면 지금 이름으로
+    var near = cfg.locs.filter(function (l) { return locKey(l) === locKey(F.loc); }); if (near.length === 1) F.loc = near[0];
+  }
+  if (F.dev && !cfg.devs.some(function (d) { return d.k === F.dev; })) F.dev = '';
+  if (F.loc) needDevs();
   var inList = cfg.locs.indexOf(F.loc) >= 0;
   if (F.loc && !inList) F.locFree = true;
   var dev = F.dev ? devOf(cfg, F.dev) : null;
@@ -105,6 +164,7 @@ function renderWrite() {
       '<div class="dev-grid">' + cfg.devs.map(function (d) {
         return '<button type="button" class="dev' + (F.dev === d.k ? ' on' : '') + '" data-dev="' + esc(d.k) + '"><span>' + esc(d.i) + '</span>' + esc(d.l) + '</button>';
       }).join('') + '</div>' +
+      '<div id="pickBox"></div>' +
       '<div id="dupBox"></div>' +
     '</section>' +
     '<section class="card fld' + (dev ? '' : ' dim') + '">' +
@@ -134,6 +194,7 @@ function renderWrite() {
     '<button type="button" class="btn acc big wide" id="fSend">🔧 수리 요청 보내기</button>' +
     '</aside></div>';
   bindWrite();
+  drawPick();
   drawPhotos();
   dupCheck();
   drawTips();
@@ -143,11 +204,11 @@ function renderWrite() {
 /** 오른쪽(PC)·위(휴대폰은 숨김) 요청 요약 — 고를 때마다 바뀐다 */
 function drawSum() {
   var box = $('wSum'), F = T.F; if (!box) return;
-  var d = F.dev ? devOf(T.cfg, F.dev) : null;
+  var d = F.dev ? devOf(T.cfg, F.dev) : null, p = picked();
   var row = function (k, v, ok) { return '<div class="sum-r' + (ok ? ' ok' : '') + '"><span>' + k + '</span><b>' + v + '</b></div>'; };
   box.innerHTML = '<div class="lbl">📋 요청 내용</div>' +
     row('장소', F.loc ? esc(F.loc) + (F.locD ? ' <small>' + esc(F.locD) + '</small>' : '') : '<i>골라 주세요</i>', !!F.loc) +
-    row('기기', d ? esc(d.i + ' ' + d.l) : '<i>골라 주세요</i>', !!d) +
+    row('기기', d ? esc(d.i + ' ' + d.l) + (p ? ' <small>' + esc([p.a, p.b].filter(Boolean).join(' · ')) + '</small>' : '') : '<i>골라 주세요</i>', !!d) +
     row('증상', F.syms.length ? esc(F.syms.join(' · ')) : (F.txt.trim() ? '자세히 참고' : '<i>골라 주세요</i>'), !!(F.syms.length || F.txt.trim())) +
     row('사진', F.photos.length ? F.photos.length + '장' : '없음', true) +
     row('급함', F.urg ? '🚨 수업에 지장' : '보통', true);
@@ -170,11 +231,12 @@ function bindWrite() {
     b.onclick = function () {
       keepTyping();
       if (b.dataset.loc === '__free') { F.locFree = true; F.loc = ''; renderWrite(); var i = $('fLocFree'); if (i) i.focus(); return; }
+      if (F.loc !== b.dataset.loc) { F.did = ''; F.dk = F.pickAll = false; }
       F.locFree = false; F.loc = b.dataset.loc; renderWrite();
     };
   });
   M.querySelectorAll('[data-dev]').forEach(function (b) {
-    b.onclick = function () { keepTyping(); if (F.dev !== b.dataset.dev) F.syms = []; F.dev = b.dataset.dev; renderWrite(); };
+    b.onclick = function () { keepTyping(); if (F.dev !== b.dataset.dev) { F.syms = []; F.did = ''; F.dk = F.pickAll = false; } F.dev = b.dataset.dev; renderWrite(); };
   });
   M.querySelectorAll('[data-sym]').forEach(function (b) {
     b.onclick = function () {
@@ -191,7 +253,7 @@ function bindWrite() {
       drawSum();
     };
   });
-  var lf = $('fLocFree'); if (lf) lf.oninput = function () { F.loc = lf.value.trim(); dupCheck(); drawSum(); };
+  var lf = $('fLocFree'); if (lf) lf.oninput = function () { F.loc = lf.value.trim(); if (F.loc) needDevs(); drawPick(); dupCheck(); drawSum(); };
   $('fLocD').oninput = function () { F.locD = this.value; drawSum(); };
   $('fTxt').oninput = function () { F.txt = this.value; drawSum(); };
   $('fName').oninput = function () { T.name = this.value.trim().slice(0, 20); store('rp_name', T.name); showName(); };
@@ -242,7 +304,8 @@ function zoom(src) {
 function dupCheck() {
   var box = $('dupBox'), F = T.F; if (!box) return;
   if (!F.loc || !F.dev) { box.innerHTML = ''; return; }
-  var same = openList().filter(function (q) { return q.loc === F.loc && q.dev === F.dev; }).sort(function (a, b) { return a.at - b.at; });
+  var same = openList().filter(function (q) { return locKey(q.loc) === locKey(F.loc) && q.dev === F.dev && !(F.did && q.did && q.did !== F.did); })   // 서로 다른 기기로 고른 요청은 같은 고장이 아니다
+    .sort(function (a, b) { return a.at - b.at; });
   box.innerHTML = same.length
     ? '<div class="note warn">⚠️ <b>' + esc(F.loc) + '</b>의 이 기기는 이미 접수된 요청이 있어요. 같은 고장이면 따로 안 내셔도 돼요.' +
       '<div class="list dup-list">' + same.map(function (q) {
@@ -262,7 +325,7 @@ function send() {
   var dev = devOf(cfg, F.dev);
   var sym = F.syms.length ? F.syms.join(' · ') : '기타 (자세히 참고)';
   ask('이렇게 보낼까요?',
-    '📍 <b>' + esc(F.loc) + '</b>' + (F.locD.trim() ? ' (' + esc(F.locD.trim()) + ')' : '') + '<br>' +
+    '📍 <b>' + esc(F.loc) + '</b>' + (locDOut() ? ' (' + esc(locDOut()) + ')' : '') + '<br>' +
     esc(dev.i) + ' ' + esc(dev.l) + ' · ' + esc(sym) + '<br>' +
     (F.txt.trim() ? '📝 ' + esc(F.txt.trim()).slice(0, 200) + '<br>' : '') +
     (F.photos.length ? '📷 사진 ' + F.photos.length + '장<br>' : '') +
@@ -278,16 +341,25 @@ function doSend(name, sym) {
     if (!r.committed) throw new Error('접수번호를 받지 못했어요');
     var no = r.snapshot.val(), id = FB.key('reqs'), up = {};
     var q = { no: no, loc: F.loc.slice(0, 40), dev: F.dev, sym: sym.slice(0, 300), urg: !!F.urg, name: name, by: FB.uid, at: now, up: now, st: 'new', ph: F.photos.length };
-    if (F.locD.trim()) q.locD = F.locD.trim().slice(0, 60);
+    var ld = locDOut(), p = picked(); if (ld) q.locD = ld;
+    if (p) q.did = p.id;
     if (F.txt.trim()) q.txt = F.txt.trim().slice(0, 1000);
     up['reqs/' + id] = q;
     up['logs/' + id + '/' + FB.key('logs/' + id)] = { at: now, who: name, a: 'new' };
     F.photos.forEach(function (d) { up['photos/' + id + '/' + FB.key('photos/' + id)] = { k: 'q', d: d, at: now }; });
-    return FB.update('', up).then(function () { return { id: id, no: no }; });
+    /* 고른 기기의 장부 이력에도 한 줄(장부 화면의 수리 기록은 did 로 찾는다) */
+    if (p) up['ldg/dlogs/' + p.id + '/' + FB.key('ldg/dlogs/' + p.id)] = { at: now, who: name, a: 'rep', t: sym.slice(0, 300) };
+    return FB.update('', up).then(null, function (e) {
+      if (!p) throw e;
+      /* 장부 쪽 때문에 거절됐다면(예전 규칙 등) 기기 번호만 빼고 다시 — 수리 요청 자체는 꼭 들어가야 한다 */
+      console.warn('[기기 번호 빼고 다시]', e); delete q.did;
+      Object.keys(up).forEach(function (k) { if (k.indexOf('ldg/') === 0) delete up[k]; });
+      return FB.update('', up);
+    }).then(function () { return { id: id, no: no }; });
   }).then(function (res) {
     notify(T.cfg.gas, res.id, 'new');
     var tips = tipsFor(F.dev, F.syms);
-    T.F = newForm(); T.sending = false;
+    T.used = true; T.F = newForm(); T.sending = false;
     $('main').innerHTML =
       '<section class="card done-card pop">' +
         '<div class="done-ico">✅</div>' +

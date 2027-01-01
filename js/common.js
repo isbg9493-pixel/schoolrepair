@@ -293,7 +293,7 @@ function cfgOf(c) {
   }).sort(function (a, b) { return a.o - b.o; });
   var names = String(c.names || DEF_NAMES).split(',').map(function (s) { return s.trim(); }).filter(Boolean);
   return {
-    locs: locs, locGroups: locGroups, devs: devs, names: names,
+    locsRaw: c.locs || '', locs: locs, locGroups: locGroups, devs: devs, names: names,
     auto: c.auto == null ? DEF_AUTO : Number(c.auto),
     gas: c.gas || '', tg: c.tg || '', school: c.school || '', migAt: c.migAt || 0
   };
@@ -302,6 +302,33 @@ function devOf(cfg, k) {
   for (var i = 0; i < cfg.devs.length; i++) if (cfg.devs[i].k === k) return cfg.devs[i];
   var d = DEF_DEVS[k];
   return d ? { k: k, l: d.l, i: d.i } : { k: k, l: k, i: '🔧' };
+}
+
+/* ── 장부(ldg/devs)의 기기 종류. rep = 수리 요청에서 고르는 기기(DEF_DEVS) 키 ── */
+var TYPES = {
+  pc:      { l: '컴퓨터',   i: '💻', rep: 'pc' },
+  nb:      { l: '노트북',   i: '💼', rep: 'tab' },
+  monitor: { l: '모니터',   i: '🖥️', rep: 'monitor' },
+  tv:      { l: 'TV',       i: '📺', rep: 'tv' },
+  board:   { l: '전자칠판', i: '🧑‍🏫', rep: 'board' },
+  proj:    { l: '빔프로젝터', i: '📽️', rep: 'tv' },
+  print:   { l: '프린터',   i: '🖨️', rep: 'print' },
+  copier:  { l: '복사기',   i: '📠', rep: 'print' },
+  etc:     { l: '기타',     i: '🧰', rep: 'etc' }
+};
+function devName(d) {
+  var T = TYPES[d.t] || TYPES.etc;
+  return T.l + (d.no ? ' ' + d.no + '번' : '') + ((d.mk || d.md) ? ' · ' + [d.mk, d.md].filter(Boolean).join(' ') : '');
+}
+function natCmp(a, b) { return String(a).localeCompare(String(b), 'ko', { numeric: true }); }
+/** 장소 이름 견주기용: 띄어쓰기·괄호·기호를 뺀 글자 ('5학년1반' = '5학년 1반') */
+function locKey(l) { return String(l || '').toLowerCase().replace(/[^0-9a-z가-힣]/g, ''); }
+/** 장부의 실 목록(ldg/places) → config.locs 글. 장소 목록의 원본은 장부이고 config.locs 는 그 사본이다 */
+function locsText(places) {
+  return LOC_GROUPS.map(function (g) {
+    var it = (places || []).filter(function (p) { return p && p.n && (p.g || '특별실') === g; }).map(function (p) { return p.n; }).sort(natCmp);
+    return it.length ? '# ' + g + '\n' + it.join('\n') : '';
+  }).filter(Boolean).join('\n');
 }
 
 /* ── 날짜 ── */

@@ -56,3 +56,12 @@
 .loc-g:first-of-type{padding-top:2px}
 .loc-h{font-size:14px;font-weight:900;color:var(--sub)}
 @media (min-width:1024px){.loc-g{display:grid;grid-template-columns:92px 1fr;align-items:start;gap:12px}.loc-h{padding-top:10px;font-size:15px}}
+
+/* 장부에서 기기 고르기(선택) */
+.pick{margin-top:12px;padding-top:12px;border-top:1px dashed var(--line)}
+.pick-h{font-size:16px;font-weight:800;margin-bottom:8px}
+.pick-h small{font-size:13px;font-weight:600;color:var(--sub)}
+.chip.pk{display:inline-flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:1px;text-align:left;line-height:1.3;max-width:100%}
+.chip.pk small{font-size:13px;font-weight:600;color:var(--sub);overflow-wrap:anywhere}
+.chip.pk.on small{color:#fff}
+.chip.add.on{color:#fff}

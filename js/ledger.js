@@ -13,18 +13,7 @@
  */
 'use strict';
 
-/* ── 기기 종류 ── */
-var TYPES = {
-  pc:      { l: '컴퓨터',   i: '💻', rep: 'pc' },
-  nb:      { l: '노트북',   i: '💼', rep: 'tab' },
-  monitor: { l: '모니터',   i: '🖥️', rep: 'monitor' },
-  tv:      { l: 'TV',       i: '📺', rep: 'tv' },
-  board:   { l: '전자칠판', i: '🧑‍🏫', rep: 'board' },
-  proj:    { l: '빔프로젝터', i: '📽️', rep: 'tv' },
-  print:   { l: '프린터',   i: '🖨️', rep: 'print' },
-  copier:  { l: '복사기',   i: '📠', rep: 'print' },
-  etc:     { l: '기타',     i: '🧰', rep: 'etc' }
-};
+/* 기기 종류(TYPES)·기기 이름(devName)·natCmp 는 common.js 에 있다 — 수리 요청 화면도 같은 이름을 쓴다 */
 var TYPE_ORDER = ['pc', 'nb', 'monitor', 'tv', 'board', 'proj', 'print', 'copier', 'etc'];
 
 /* ── 내용연수 표 ──
@@ -95,11 +84,6 @@ function repairLimit(d, life, now) {
   var used = Math.max(0, ((now || new Date()) - a) / (365.25 * 86400000));
   return Math.max(0, Math.round((0.7 - used / (y * 2)) * p));
 }
-function devName(d) {
-  var T = TYPES[d.t] || TYPES.etc;
-  return T.l + (d.no ? ' ' + d.no + '번' : '') + ((d.mk || d.md) ? ' · ' + [d.mk, d.md].filter(Boolean).join(' ') : '');
-}
-function natCmp(a, b) { return String(a).localeCompare(String(b), 'ko', { numeric: true }); }
 
 if (typeof module !== 'undefined') module.exports = { lifeOf: lifeOf, addYears: addYears, repairLimit: repairLimit, DEF_LIFE: DEF_LIFE };
 
@@ -206,6 +190,7 @@ var DB = {
   /** 라벨 사진 글자 읽기 → {mk, md, sn, yr} 또는 null(못 읽음·아직 연결 안 함) */
   readLabel: function (data, d) { return DB.R ? DB.R.readLabel(data, d) : Promise.resolve(null); },
   login: function () { return DB.R ? DB.R.login() : Promise.resolve(true); },
+  saveLocs: function (t) { return DB.R ? DB.R.saveLocs(t) : Promise.resolve(); },
   commit: function () { return DB.R ? DB.R.commit() : Promise.resolve(); }
 };
 function nowMs() { return (typeof window !== 'undefined' && window.FB && window.FB.now) ? window.FB.now() : Date.now(); }
@@ -746,7 +731,7 @@ function showDev(id) {
     '</div></div>' +
     '<div class="d-act">' + (S.admin
       ? '<button type="button" class="btn main" data-a="edit">✏️ 고치기</button><button type="button" class="btn" data-a="move">🚚 위치 옮기기</button><button type="button" class="btn" data-a="seat">🪑 자리(직책) 바꾸기</button><button type="button" class="btn" data-a="st">상태 바꾸기</button><button type="button" class="btn ghost" data-a="del">🗑️ 지우기</button>'
-      : (d.loc ? '<button type="button" class="btn main" data-a="shoot">✅ 확인·정보 적기</button><a class="btn" href="index.html?loc=' + encodeURIComponent(d.loc) + '">🔧 수리 요청 화면으로</a>' : '<span class="muted">대여는 💼 노트북에서 신청해요</span>')) + '</div>',
+      : (d.loc ? '<button type="button" class="btn main" data-a="shoot">✅ 확인·정보 적기</button><a class="btn" href="index.html?loc=' + encodeURIComponent(d.loc) + '&dev=' + (TYPES[d.t] || TYPES.etc).rep + '&did=' + encodeURIComponent(id) + '">🔧 이 기기 수리 요청</a>' : '<span class="muted">대여는 💼 노트북에서 신청해요</span>')) + '</div>',
     { wide: true, onClose: function () { if (!leaving && S.back) { var f = S.back; S.back = null; f(); } } });
   loadPhotos(md.el);
   var A = function (a, fn) { var b = md.el.querySelector('[data-a=' + a + ']'); if (b) b.onclick = function () { leaving = true; fn(); }; };
@@ -1609,10 +1594,36 @@ function importSeed(text) {
 }
 
 /* ════════════ 관리자: 실·직책 목록 고치기 (학년도가 바뀌면 여기서 손본다) ════════════ */
+/** 수리 요청의 장소 목록(config.locs)이 장부 실 목록과 같은가 */
+function locLinked() { return !!S.cfg && S.cfg.locsRaw === locsText(S.places); }
+/** 장소 맞추기(처음 한 번): 수리 요청에만 있던 장소를 보여 주고, 장부에 더할 것을 고른 뒤 목록을 하나로 만든다 */
+function openLocSync() {
+  var base = function (l) { return locKey(String(l).replace(/\(.*$/, '')); }, only = [];
+  S.cfg.locGroups.forEach(function (g) { g.items.forEach(function (l) {
+    if (S.places.some(function (p) { return locKey(p.n) === locKey(l); })) return;
+    only.push({ n: l, g: LOC_GROUPS.indexOf(g.g) >= 0 ? g.g : guessLocGroup(l), near: S.places.filter(function (p) { return base(p.n) === base(l); }).map(function (p) { return p.n; }) });
+  }); });
+  var md = openModal('<h3>📍 장소 맞추기</h3><p class="hint">수리 요청 화면의 장소 목록을 장부의 실 ' + S.places.length + '곳으로 바꿔요. 지난 수리 기록은 그대로예요.</p>' +
+    (only.length ? '<p><b>수리 요청에만 있는 장소 ' + only.length + '곳</b><br><small class="muted">체크한 곳은 장부에도 실로 더해져요. 체크를 빼면 목록에서 사라지지만, 선생님이 직접 적어서 요청할 수는 있어요.</small></p>' +
+      only.map(function (o, i) { return '<label class="ck"><input type="checkbox" data-i="' + i + '"' + (o.near.length ? '' : ' checked') + '> <span>' + esc(o.n) + (o.near.length ? ' <small class="muted">장부에 비슷한 실이 있어요: ' + esc(o.near.join(', ')) + '</small>' : '') + '</span></label>'; }).join('') : '<p>빠지는 장소는 없어요.</p>') +
+    '<div class="row end"><button type="button" class="btn main big" id="lsOk">맞추기</button></div>');
+  md.el.querySelector('#lsOk').onclick = function () {
+    var add = [];
+    md.el.querySelectorAll('[data-i]').forEach(function (c) { if (c.checked) { var o = only[Number(c.dataset.i)], n = o.n.replace(/\s*[.#$\[\]\/]\s*/g, '·').slice(0, 30).trim(); if (n && !placeOf(n)) add.push({ n: n, g: o.g, seats: [] }); } });
+    add.forEach(function (p) { S.places.push(p); }); S.places.sort(function (a, b) { return natCmp(a.n, b.n); });
+    this.disabled = true;
+    var btn = this, t = locsText(S.places);
+    DB.commit().then(function () { return DB.saveLocs(t); }).then(function () {
+      if (S.cfg) S.cfg.locsRaw = t;
+      md.close(); toast('장소 목록을 하나로 맞췄어요 ✅' + (add.length ? '\n장부에 ' + add.length + '곳을 더했어요' : ''), 4000); render();
+    }, function (e) { btn.disabled = false; toast('맞추지 못했어요. ' + errWhy(e), 5000); });
+  };
+}
 function placeOf(n) { return S.places.filter(function (p) { return p.n === n; })[0]; }
 function drawPlacesCard() {
   return '<section class="card"><div class="bar-row"><h2 class="h2">🏫 실·직책 목록 <small>' + S.places.length + '곳</small></h2><button type="button" class="btn sm main" id="plAdd">＋ 실 추가</button></div>' +
-    '<p class="hint">선생님이 처음 설정에서 고르는 목록이에요. 학급 수나 실 이름, 자리(직책)가 바뀌면 여기서 고쳐요.</p>' +
+    '<p class="hint">선생님이 처음 설정에서 고르는 목록이에요. 학급 수나 실 이름, 자리(직책)가 바뀌면 여기서 고쳐요.' + (locLinked() ? ' 수리 요청 화면의 장소 목록도 같이 바뀌어요.' : '') + '</p>' +
+    (S.cfg && S.places.length && !locLinked() ? '<div class="note warn">수리 요청 화면의 장소 목록이 이 목록과 달라요. 한 번만 맞추면 그다음부터는 여기서 고치는 대로 같이 바뀌어요.<div class="row end"><button type="button" class="btn sm main" id="plSync">장소 맞추기</button></div></div>' : '') +
     ['학급', '특별실', '일반실'].map(function (g) {
       var ps = S.places.filter(function (p) { return p.g === g; }); if (!ps.length) return '';
       return '<h4 class="h4">' + g + '</h4><div class="dvs pls">' + ps.map(function (p) {
@@ -1623,6 +1634,7 @@ function drawPlacesCard() {
 }
 function bindPlaces(m) {
   $('plAdd').onclick = function () { editPlace(null); };
+  if ($('plSync')) $('plSync').onclick = openLocSync;
   m.querySelectorAll('[data-pl]').forEach(function (b) { b.onclick = function () { editPlace(b.dataset.pl); }; });
 }
 /** 실 하나 고치기(n 이 없으면 새로 만들기). 저장을 눌러야 한꺼번에 반영된다 */
@@ -1714,7 +1726,7 @@ function openClassMap() {
       chg.forEach(function (i, k) { cls[i].n = to[i]; renamePlaceRefs('\u0001' + k, to[i]); });   // ② 새 이름으로
       S.places.sort(function (x, y) { return natCmp(x.n, y.n); });
       if (S.me) store('lg_me', S.me);
-      md.close(); toast('학급 이름 ' + chg.length + '곳을 바꿨어요'); render();
+      md.close(); toast('학급 이름 ' + chg.length + '곳을 바꿨어요\n교실 문에 붙인 수리 QR도 새로 인쇄해 주세요', 6000); render();
     });
   };
 }

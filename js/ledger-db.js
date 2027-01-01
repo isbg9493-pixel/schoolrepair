@@ -78,7 +78,7 @@
       S.reps = Object.keys(v).map(function (k) { var q = v[k] || {}; return { id: k, no: q.no, loc: q.loc, dev: q.dev, did: q.did, sym: q.sym, txt: q.txt, urg: q.urg, at: q.at, st: q.st, by: q.by, name: q.name, res: q.res }; });
       if (started) dataChanged();
     }, function (e) { console.warn('[ledger] reqs', e); });
-    FB.on('config', function (v) { S.cfg = cfgOf(v); }, function () {});
+    FB.on('config', function (v) { S.cfg = cfgOf(v); if (started && S.admin) dataChanged(); }, function () {});
   }
   /** 이 창(탭)에서 관리자 PIN 을 통과했는지 — sessionStorage 라 창을 닫으면 사라진다 */
   function passed(v) {
@@ -212,11 +212,13 @@
         };
       });
     },
+    /** 수리 요청 화면의 장소 목록 = 장부 실 목록의 사본 */
+    saveLocs: function (t) { return FB.update('config', { locs: t, at: FB.now() }); },
     setRound: function (r) { return FB.set('ldg/round', { y: r.y, at: r.at }); },
     /** 관리자가 고친 것 쓰기: 서버에서 받은 모습과 달라진 기록만 골라 한 번에 */
     commit: function () {
       if (!S.isAdmin) return Promise.resolve();
-      var up = {}, undo = [];
+      var up = {}, undo = [], locOld = S.cfg ? S.cfg.locsRaw : null, linked = got.places && locOld !== null && locOld === locsText(JSON.parse(SNAP.places || '[]'));
       Object.keys(COLS).forEach(function (name) {
         if (!got[name]) return;
         var cur = S[COLS[name]], sn = SNAP[name], keys = {};
@@ -236,7 +238,12 @@
         up[x[0]] = v; undo.push([x[0], null, SNAP[x[0]]]); SNAP[x[0]] = c;
       });
       if (!Object.keys(up).length) return Promise.resolve();
-      return FB.update('ldg', up).then(null, function (e) {
+      /* 수리 요청의 장소 목록(config.locs)이 장부와 이어져 있었으면 실 목록을 고칠 때 따라 바꾼다.
+         아직 안 맞춘 상태면 건드리지 않는다(수리 요청에만 있던 장소가 말없이 사라지지 않게 → [장소 맞추기]) */
+      var follow = linked && up.places ? locsText(up.places) : null;
+      return FB.update('ldg', up).then(function () {
+        if (follow !== null && follow !== locOld) return R.saveLocs(follow).then(null, function (e) { console.warn('[장소]', e); toast('장부는 저장했는데 수리 요청의 장소 목록은 못 바꿨어요.\n실·직책 목록의 [장소 맞추기]를 눌러 주세요', 6000); });
+      }, function (e) {
         /* 실패하면 '안 쓴 것'으로 되돌려 다음에 다시 시도하게 한다 */
         undo.forEach(function (u) { if (u[1] === null) SNAP[u[0]] = u[2]; else if (u[2] === null) delete SNAP[u[0]][u[1]]; else SNAP[u[0]][u[1]] = u[2]; });
         toast('저장하지 못했어요. ' + errWhy(e) + '\n새로고침한 뒤 다시 해 주세요', 6000);

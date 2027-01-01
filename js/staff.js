@@ -297,6 +297,21 @@ function openDetail(id) {
   off = FB.on('reqs/' + id, function (v) { if (!v) { md.close(); return; } v.id = id; q = v; S.reqs[id] = v; draw(); });
   offL = FB.on('logs/' + id, function (lg) { lastLg = lg || {}; var el = md.el.querySelector('#dLog'); if (el) el.innerHTML = logHtml(lastLg); });
 
+  /* 장부 기기를 골라 낸 요청: 모델·연식·시리얼과 지난 수리를 보여 준다(기사님이 부품을 미리 챙길 수 있게) */
+  var dvId = '', dv = null;
+  function devBox() {
+    var el = md.el.querySelector('#dDev'); if (!el) return;
+    if (!q.did) { el.innerHTML = ''; return; }
+    if (dvId !== q.did) {
+      dvId = q.did; dv = null;
+      FB.get('ldg/devs/' + q.did).then(function (v) { dv = v; devBox(); }, function (e) { console.warn('[장부]', e); });
+    }
+    if (!dv) { el.innerHTML = ''; return; }
+    var old = Object.keys(S.reqs).map(function (k) { return S.reqs[k]; }).filter(function (r) { return r.did === q.did && r.no !== q.no && r.st !== 'cancel' && r.st !== 'rej'; }).sort(function (a, b) { return b.at - a.at; });
+    el.innerHTML = '<div class="note"><b>📒 ' + esc(devName(dv)) + '</b><br><small>' + esc([dv.loc, dv.seat, dv.yr ? dv.yr + '년식' : '', dv.sn ? 'S/N ' + dv.sn : ''].filter(Boolean).join(' · ')) + '</small>' +
+      (old.length ? '<br>지난 수리 ' + old.length + '건' + old.slice(0, 3).map(function (r) { return '<br><small>' + fmtDate(r.at) + ' #' + r.no + ' ' + esc(r.sym) + (r.res ? ' → ' + esc(r.res.slice(0, 60)) : '') + '</small>'; }).join('') : '') + '</div>';
+  }
+
   function draw() {
     var st = q.st, b = md.el.querySelector('#dBody');
     b.innerHTML =
@@ -310,11 +325,12 @@ function openDetail(id) {
         (q.plan ? '<p>📅 방문 예정 <b>' + esc(q.plan) + '</b></p>' : '') +
         ((st === 'hold' || st === 'rej') && q.why ? '<div class="note warn">' + (st === 'hold' ? '⏸️ 보류 사유: ' : '↩️ 반려 사유: ') + esc(q.why) + '</div>' : '') +
         (q.res ? '<div class="note good"><b>🔧 조치 결과</b> <small>(' + esc(q.resBy || '') + (q.resAt ? ', ' + fmtDT(q.resAt) : '') + ')</small><br>' + esc(q.res).replace(/\n/g, '<br>') + '</div>' : '') +
-        '<div id="dPh"></div>' +
+        '<div id="dDev"></div><div id="dPh"></div>' +
       '</div><div><h4>진행 기록</h4><ul class="tl" id="dLog"><li class="muted">불러오는 중…</li></ul></div></div>' +
       '<div class="d-act" id="dAct"></div>';
     if (lastLg) md.el.querySelector('#dLog').innerHTML = logHtml(lastLg);
     loadPhotos(id, q, md.el.querySelector('#dPh'), ph);
+    devBox();
     var A = [];
     if (isOpen(st)) {
       if (st !== 'prog') A.push(['prog', '▶ 처리 시작', 'main']);
@@ -541,6 +557,7 @@ function editForm(q) {
     var loc = E('#eLoc').value.trim().slice(0, 40), locD = E('#eLocD').value.trim().slice(0, 60);
     if (!loc) return toast('장소를 적어 주세요.');
     var f = { loc: loc, locD: locD || null, dev: E('#eDev').value, urg: E('#eUrg').checked };
+    if (q.did && (loc !== q.loc || f.dev !== q.dev)) f.did = null;   // 장소·종류가 바뀌면 골라 둔 장부 기기는 더 이상 맞지 않는다
     var ch = [];
     if (loc !== q.loc) ch.push('장소 ' + q.loc + ' → ' + loc);
     if (f.dev !== q.dev) ch.push('기기 ' + devOf(S.cfg, q.dev).l + ' → ' + devOf(S.cfg, f.dev).l);
@@ -640,7 +657,7 @@ function renderSet() {
       '<div id="sTgFound"></div>' +
     '</section>' +
 
-    '<section class="card set">' +
+    '<section class="card set" id="sLocCard">' +
       '<h2>📍 장소 목록</h2><p class="muted">한 줄에 하나. <code># 학급</code>·<code># 특별실</code>·<code># 일반실</code>처럼 <b>#으로 시작하는 줄은 묶음 이름</b>이에요. 선생님 화면에 이 순서대로 나와요.</p>' +
       '<textarea id="sLocs" rows="14">' + esc(c.locGroups.map(function (g) { return '# ' + g.g + '\n' + g.items.join('\n'); }).join('\n')) + '</textarea>' +
       '<div class="row"><button type="button" class="btn main" id="sLocsSave">저장</button><button type="button" class="btn ghost" id="sLocsDef">기본값으로</button></div>' +
@@ -769,7 +786,17 @@ function renderSet() {
     document.head.appendChild(s);
   };
 
-  /* 장소 */
+  /* 장소: 장부에 실 목록이 있으면 그쪽이 원본이다 → 여기서는 보기만(두 곳에서 고치면 어긋난다) */
+  FB.get('ldg/places').then(function (v) {
+    var ps = v ? Object.keys(v).map(function (k) { return v[k]; }).filter(function (p) { return p && p.n; }) : [], c = $('sLocCard');
+    if (!ps.length || !c) return;
+    var same = locsText(ps) === S.cfg.locsRaw;
+    c.innerHTML = '<h2>📍 장소 목록</h2>' + (same
+      ? '<p class="muted">기기 장부의 <b>실·직책 목록</b>과 하나로 이어져 있어요. 장부에서 고치면 수리 요청 화면에도 바로 바뀌어요.</p>'
+      : '<div class="note warn">기기 장부의 실 목록과 아직 달라요. 장부 → 👑 관리자 → ⚙️ 관리 → <b>실·직책 목록</b>에서 [장소 맞추기]를 한 번 눌러 주세요.</div>') +
+      S.cfg.locGroups.map(function (g) { return '<p><b>' + esc(g.g) + '</b><br>' + esc(g.items.join(' · ')) + '</p>'; }).join('') +
+      '<div class="row"><a class="btn main" href="' + esc(pageURL('ledger.html')) + '">📒 장부에서 고치기</a></div>';
+  }, function (e) { console.warn('[장부]', e); });
   $('sLocsSave').onclick = function () {
     var v = $('sLocs').value.split('\n').map(function (s) { return s.trim().slice(0, 40); }).filter(Boolean);
     var seen = {}; v = v.filter(function (x) { if (x.charAt(0) !== '#' && seen[x]) return false; seen[x] = 1; return true; });

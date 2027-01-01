@@ -331,6 +331,24 @@ function locsText(places) {
   }).filter(Boolean).join('\n');
 }
 
+/* ── 노트북·토너 신청(ldg/ureqs)의 단계와 이름: 글자, 장부 알약 색(ledger.css .dp-*) ── */
+var RST = { 'new': ['승인 대기', 'sub'], ok: ['서명 대기', 'late'], sg: ['서명 완료', 'ok'], done: ['완료', 'ok'], no: ['반려', 'unk'], cancel: ['취소', 'unk'] };
+var RQ_OPEN = ['new', 'ok', 'sg'];
+var RKIND = { toner: ['🖨️', '토너 신청'], loan: ['💼', '노트북 대여 신청'], back: ['↩️', '노트북 반납 신청'], keep: ['🔁', '노트북 계속 대여 신청'] };
+
+/* ── 선생님 화면의 탭: 수리 요청·내 신청은 index.html, 내 교실·노트북은 ledger.html 이 그린다.
+   선생님에게는 한 앱으로 보이게 두 화면이 같은 탭 줄을 쓴다(파일을 나눈 까닭: 급한 수리 요청이 장부 없이도 바로 떠야 해서) ── */
+var T_TABS = [['write', '🔧', '수리 요청', 'index.html'], ['reqs', '📋', '내 신청', 'index.html', 'mine'], ['room', '🏠', '내 교실', 'ledger.html', 'mine'], ['nb', '💼', '노트북', 'ledger.html', 'nb']];
+/** here = 지금 파일, on = 켜진 탭 키, n = {탭 키: 할 일 숫자}. 같은 파일 탭은 단추(data-tab), 다른 파일 탭은 링크 */
+function tabsHtml(here, on, n) {
+  return T_TABS.map(function (t) {
+    var inn = '<i aria-hidden="true">' + t[1] + '</i>' + t[2] + (n && n[t[0]] ? '<span class="n">' + n[t[0]] + '</span>' : ''), cls = ' class="' + (t[0] === on ? 'on' : '') + '"';
+    return t[3] === here ? '<button type="button" data-tab="' + (t[4] || t[0]) + '"' + cls + '>' + inn + '</button>' : '<a href="' + esc(pageURL(t[3], t[4] ? { tab: t[4] } : {})) + '"' + cls + '>' + inn + '</a>';
+  }).join('');
+}
+/** 이름은 두 화면이 같이 쓴다(rp_name = 수리 요청, lg_me.name = 내 교실·노트북) */
+function saveName(n) { store('rp_name', n); var me = store('lg_me'); if (n && me && me.name && me.name !== n) { me.name = n; store('lg_me', me); } }
+
 /* ── 날짜 ── */
 var DAY = 86400000;
 function fmtDate(ms) { var d = new Date(ms); return (d.getMonth() + 1) + '/' + d.getDate(); }

@@ -75,7 +75,7 @@
     /* 수리요청(최근 300건): 기기 카드의 '수리 중'·수리 기록, 선생님의 내 신청에 쓴다 */
     FB.onLast('reqs', 300, function (v) {
       v = v || {};
-      S.reps = Object.keys(v).map(function (k) { var q = v[k] || {}; return { id: k, no: q.no, loc: q.loc, dev: q.dev, did: q.did, sym: q.sym, txt: q.txt, urg: q.urg, at: q.at, st: q.st, by: q.by, name: q.name, res: q.res }; });
+      S.reps = Object.keys(v).map(function (k) { var q = v[k] || {}; return { id: k, no: q.no, loc: q.loc, dev: q.dev, did: q.did, sym: q.sym, txt: q.txt, urg: q.urg, at: q.at, st: q.st, by: q.by, name: q.name, res: q.res, resAt: q.resAt }; });
       if (started) dataChanged();
     }, function (e) { console.warn('[ledger] reqs', e); });
     FB.on('config', function (v) { S.cfg = cfgOf(v); if (started && S.admin) dataChanged(); }, function () {});

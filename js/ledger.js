@@ -1,7 +1,7 @@
 /**
  * 기기 장부 (ledger.html) — 정보화기기 위치·연식·내용연수를 기기 한 대씩 관리한다
  *
- *  - 선생님: 처음 한 번 성함·우리 반·맡은 실(직책) → 🏠 내 교실(기기 확인·수리 신청·토너 신청) · 📋 내 신청 · 💼 노트북(대여 신청 → 서명 / 반납·계속 대여 신청 → 서명)
+ *  - 선생님: 처음 한 번 성함·우리 반·맡은 실(직책) → 🏠 내 교실(기기 확인·수리 신청·토너 신청) · 💼 노트북(대여 신청 → 서명 / 반납·계속 대여 신청 → 서명)
  *  - 👑 관리자(정보담당, 수리 처리판과 같은 관리자 PIN): 📊 현황 · 🗂️ 목록(실별·종류별) · 📷 촬영 · 💼 노트북 · ⚙️ 관리
  *  - 기기 상태: unk 미확인(조사 자료에서 옮김) → ok 확인됨 / keep 보관 / cand 불용 검토 / gone 불용 완료
  *    '수리 중'은 따로 저장하지 않고, 수리요청(reqs)에 이 기기 번호(did)로 열린 건이 있으면 화면에서 붙여 보여 준다
@@ -253,13 +253,14 @@ function loadShots(root) {
 var MAX_SHOTS = 4;   // 기기 한 대에 붙이는 사진 장수(라벨·앞모습·뒷면 등)
 var BLANK = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
 
-var TABS_T = [['mine', '🏠 내 교실'], ['reqs', '📋 내 신청'], ['nb', '💼 노트북']];   // 선생님은 자기 실과 신청만 (2026-12-28 결정)
+var TABS_T = [['mine', '🏠 내 교실'], ['nb', '💼 노트북']];   // 선생님: 이 파일이 그리는 탭. 탭 줄 전체는 common.js tabsHtml(수리 요청·내 신청은 index.html)
 /* 📷 촬영 탭은 2026-12-30 뺌 — 목록 → 실 → [이 교실 기기 확인하기]와 같은 화면이라. 그 화면(shoot)은 탭 없이 그대로 쓴다 */
 var TABS_A = [['home', '📊 현황'], ['rooms', '🗂️ 목록'], ['nb', '💼 노트북'], ['admin', '⚙️ 관리']];
 
 function render() {
   var m = $('main'), nav = $('tabs');
   $('btnRole').textContent = S.admin ? '선생님 화면' : '👑 관리자';
+  document.querySelector('.top-t b').textContent = S.admin ? '기기 장부' : '기기 수리·대여'; document.querySelector('.top-ico').textContent = S.admin ? '📒' : '🔧'; $('lnkRep').classList.toggle('hidden', !S.admin);   // 선생님은 탭으로 오간다
   $('who').textContent = S.admin ? '👑 관리자 — 고치기·반영·신청 처리' : S.me ? S.me.name + ' 선생님' : '정보화기기';
   if (S.state !== 'ok') { nav.classList.add('hidden'); drawState(m); return; }
   if (S.isAdmin) { settleKeeps(); DB.commit(); }   // 관리자가 고친 것을 서버에 쓴다(바뀐 것만). 서명이 끝난 계속 대여는 그 전에 마무리한다
@@ -271,16 +272,16 @@ function render() {
   var mineTodo = function (r) { return r.st === 'new' || r.st === 'sg'; };
   var nA = Object.keys(S.subs).length + reqList(mineTodo).length, nNb = reqList(function (r) { return r.k !== 'toner' && mineTodo(r); }).length;
   var nSign = S.admin || !S.me ? 0 : reqList(function (r) { return isMine(r) && r.st === 'ok'; }).length;   // 선생님: 승인돼서 서명할 것
-  var nT = reqList(function (r) { return isMine(r) && reqOpen(r); }).length + S.reps.filter(function (r) { return isMine(r) && REP_OPEN.indexOf(r.st) >= 0; }).length;
-  nav.classList.toggle('hidden', setup);
-  $('tabsIn').innerHTML = tabs.map(function (t) {
-    var n = t[0] === 'admin' ? nA : t[0] === 'reqs' ? nT : t[0] === 'nb' ? (S.admin ? nNb : nSign) : 0;
+  var nDone = S.admin ? 0 : S.reps.filter(function (r) { return isMine(r) && viewSt(r, S.cfg, nowMs()) === 'done'; }).length;   // 수리가 끝나 '해결됐어요'를 기다리는 것
+  nav.classList.remove('hidden'); nav.classList.toggle('adm', S.admin);
+  $('tabsIn').innerHTML = !S.admin ? tabsHtml('ledger.html', S.tab === 'nb' ? 'nb' : 'room', { reqs: nDone, nb: nSign }) : tabs.map(function (t) {
+    var n = t[0] === 'admin' ? nA : t[0] === 'nb' ? (S.admin ? nNb : nSign) : 0;
     return '<button type="button" data-tab="' + t[0] + '" class="' + (t[0] === S.tab ? 'on' : '') + '">' + t[1] + (n ? '<span class="n">' + n + '</span>' : '') + '</button>';
   }).join('');
   nav.querySelectorAll('button').forEach(function (b) { b.onclick = function () { go(b.dataset.tab); }; });
   if (!S.admin && !S.places.length) { nav.classList.add('hidden'); m.innerHTML = '<div class="empty"><b>🧰</b>아직 준비 중이에요.<br>정보담당 선생님이 기기 목록을 넣으면 쓸 수 있어요.</div>'; return; }
   if (setup) { drawSetup(m); return; }
-  ({ mine: drawMine, reqs: drawReqs, home: drawHome, rooms: drawRooms, shoot: drawShoot, nb: drawNb, admin: drawAdmin })[S.tab](m);
+  ({ mine: drawMine, home: drawHome, rooms: drawRooms, shoot: drawShoot, nb: drawNb, admin: drawAdmin })[S.tab](m);
   if (S.tab !== 'mine') bindDevs(m); else m.querySelectorAll('.dv-open[data-dev]').forEach(function (b) { b.onclick = function () { openDev(b.dataset.dev); }; });
   loadPhotos(m);
   /* ✍️ 서명 알림: 승인된 신청이 있으면 어느 탭에서든 맨 위에 띠를 보여 준다(휴대폰 알림은 보낼 수 없어서 화면을 열었을 때 눈에 띄게) */
@@ -1379,7 +1380,7 @@ function mySeats(room) { return ((S.me && S.me.seats) || {})[room] || []; }
 function roomLabel(room) { var p = mySeats(room); return room + (p.length ? ' · ' + p.join(', ') : ''); }
 /** 처음 한 번: 이름 · 내 학급(하나) · 담당 실(여러 개). 🏠 내 교실의 [바꾸기]로 다시 연다 */
 function drawSetup(m) {
-  var D = S.draft || (S.draft = S.me ? { name: S.me.name, cls: S.me.cls || '', rooms: (S.me.rooms || []).filter(function (r) { return r !== S.me.cls; }), seats: JSON.parse(JSON.stringify(S.me.seats || {})) } : { name: '', cls: null, rooms: [], seats: {} });
+  var D = S.draft || (S.draft = S.me ? { name: S.me.name, cls: S.me.cls || '', rooms: (S.me.rooms || []).filter(function (r) { return r !== S.me.cls; }), seats: JSON.parse(JSON.stringify(S.me.seats || {})) } : { name: store('rp_name') || '', cls: null, rooms: [], seats: {} });
   var cls = S.places.filter(function (p) { return p.g === '학급'; }), etc = S.places.filter(function (p) { return p.g !== '학급'; });
   m.innerHTML = '<section class="card setup"><h2 class="h2">' + (S.me && S.round && S.me.ry !== S.round.y ? '🗓️ ' + S.round.y + '학년도예요. 우리 반·맡은 실을 다시 확인해 주세요' : S.me ? '내 정보 바꾸기' : '처음 한 번만 알려 주세요') + '</h2>' +
     '<p class="hint"><a href="guide.html">📖 처음이세요? 그림으로 보는 사용법</a></p>' +
@@ -1418,7 +1419,7 @@ function drawSetup(m) {
     if (!name) { toast('성함을 적어 주세요'); nm.focus(); return; }
     if (!rooms.length) { toast('우리 반이나 맡은 실을 하나는 골라 주세요'); return; }
     var seats = {}; rooms.forEach(function (r) { if (D.seats[r] && D.seats[r].length) seats[r] = D.seats[r].slice(); });
-    S.me = { name: name.slice(0, 20), cls: D.cls || '', rooms: rooms, seats: seats }; if (S.round) S.me.ry = S.round.y; store('lg_me', S.me); store('rp_name', S.me.name); S.draft = null; S.editMe = false; S.tab = 'mine'; render(); window.scrollTo(0, 0);
+    S.me = { name: name.slice(0, 20), cls: D.cls || '', rooms: rooms, seats: seats }; if (S.round) S.me.ry = S.round.y; store('lg_me', S.me); store('rp_name', S.me.name); S.draft = null; S.editMe = false; if (S.tab !== 'nb') S.tab = 'mine'; render(); window.scrollTo(0, 0);
   };
 }
 
@@ -1434,11 +1435,13 @@ function drawMine(m) {
   var h = '<section class="card me"><div class="bar-row"><div><b>' + esc(S.me.name) + '</b> 선생님<div class="chips sm me-rooms">' + S.me.rooms.map(function (r) { return '<span class="tag">' + esc(roomLabel(r)) + '</span>'; }).join('') + '</div></div><button type="button" class="btn sm ghost" id="meEdit">바꾸기</button></div></section>';
   if (S.round) h += '<div class="note"><b>🗓️ ' + S.round.y + '학년도 기기 조사</b><br>작년 기기가 올해도 그 자리에 있으면 <b>✅ 올해도 있어요</b>, 새로 온 기기는 <b>➕ 기기 추가</b>로 사진을 찍어 넣어 주세요. 없어진 기기는 그대로 두면 정보담당이 확인해요.</div>';
   h += '<p class="hint guide-l"><a href="guide.html">📖 그림으로 보는 사용법</a></p>';
+  var shown = {};
   S.me.rooms.forEach(function (rm) {
     /* 자리를 골랐으면: 내 자리 기기 + 자리 없이 함께 쓰는 기기(TV·공용 프린터)만. 다른 사람 자리는 접어 둔다 */
     var allD = roomDevs(rm), pk = mySeats(rm);
     var mine = pk.length ? allD.filter(function (d) { return d.seat && pk.indexOf(seatKey(d.seat)) >= 0; }) : allD;
     var shared = pk.length ? allD.filter(function (d) { return !d.seat; }) : [], ds = mine.concat(shared), other = allD.length - ds.length;
+    ds.forEach(function (d) { shown[d.id] = 1; });
     /* 제출만 해도 '한 것'으로 센다 — 반영 전이라고 0 / 5 로 남으면 선생님은 안 된 줄 안다 */
     var sbd = subbedIds(), c = ds.filter(function (d) { return d.st !== 'unk' || sbd[d.id]; }).length, pc = ds.length ? Math.round(c / ds.length * 100) : 0;
     h += '<section class="card"><h2 class="h2">' + esc(roomLabel(rm)) + ' <small>' + ds.length + '대 · ' + (ds.length && c === ds.length ? '✅ 다 했어요' : '한 것 ' + c + ' / ' + ds.length) + '</small></h2><div class="bar"><u style="width:' + pc + '%"></u></div>' +
@@ -1447,7 +1450,7 @@ function drawMine(m) {
       (shared.length ? '<h4 class="h4">함께 쓰는 기기</h4><div class="dvs mine">' + shared.map(mineRow).join('') + '</div>' : '') +
       '<div class="row end"><a class="btn ghost sm" href="index.html?loc=' + encodeURIComponent(rm) + '">🔧 고장은 수리 요청에서</a>' + (other ? '<button type="button" class="btn ghost sm" data-other="' + esc(rm) + '">다른 자리 기기 ' + other + '대 보기</button>' : '') + '<button type="button" class="btn sm" data-new="' + esc(rm) + '">➕ 기기 추가 <small>(사진 찍어서)</small></button></div></section>';
   });
-  m.innerHTML = h;
+  m.innerHTML = h + mySubsCard(shown);
   $('meEdit').onclick = function () { S.editMe = true; S.draft = null; render(); };
   m.querySelectorAll('[data-shoot]').forEach(function (b) { b.onclick = function () { S.room = S.devs[b.dataset.shoot].loc; openShoot(b.dataset.shoot); }; });
   m.querySelectorAll('[data-new]').forEach(function (b) { b.onclick = function () { S.room = b.dataset.new; openShoot(null); }; });
@@ -1500,9 +1503,7 @@ function openToner(id) {
 }
 /* ────────────── 신청 목록(선생님·관리자 함께 씀) ────────────── */
 /* 신청 단계: new 승인 대기 → ok 승인됨(선생님 서명 대기) → sg 서명 완료(기기 주고받기 대기) → done. 옆길: no 반려, cancel 취소 */
-var RST = { 'new': ['승인 대기', 'sub'], ok: ['서명 대기', 'late'], sg: ['서명 완료', 'ok'], done: ['완료', 'ok'], no: ['반려', 'unk'], cancel: ['취소', 'unk'] };
-var RQ_OPEN = ['new', 'ok', 'sg'];
-var RKIND = { toner: ['🖨️', '토너 신청'], loan: ['💼', '노트북 대여 신청'], back: ['↩️', '노트북 반납 신청'], keep: ['🔁', '노트북 계속 대여 신청'] };
+/* 신청 단계(RST)·열린 신청(RQ_OPEN)·신청 이름(RKIND)은 common.js 에 있다 — 수리 요청 화면의 📋 내 신청도 쓴다 */
 function reqOpen(r) { return RQ_OPEN.indexOf(r.st) >= 0; }
 /** 서명이 있는 신청인지: 서명 완료 단계이거나, 끝난 뒤 남겨 둔 표시(sg) */
 function reqSigned(r) { return !!r && (r.st === 'sg' || !!r.sg); }
@@ -1539,17 +1540,14 @@ function bindCancel(m) {
     b.onclick = function () { ask('신청을 취소할까요?', '', { ok: '신청 취소', danger: true }).then(function (v) { if (!v) return; DB.saveReq(b.dataset.rcancel, { st: 'cancel' }).then(null, function (e) { toast('취소하지 못했어요. ' + errWhy(e)); }); render(); }); };
   });
 }
-/** 📋 내 신청: 내가 보낸 수리·토너·대여 신청과 확인 대기 중인 기기 정보 */
-function drawReqs(m) {
-  var rows = reqList(isMine).map(function (r) { return { at: r.at, h: reqRow(r, false) }; })
-    .concat(S.reps.filter(isMine).map(function (r) { return { at: r.at, h: repRow(r, false) }; })).sort(function (a, b) { return b.at - a.at; });
-  var subs = Object.keys(S.subs).map(function (k) { return S.subs[k]; }).filter(isMine);
-  m.innerHTML = '<section class="card"><h2 class="h2">내가 보낸 신청 <small>' + rows.length + '건</small></h2>' +
-    (rows.length ? '<div class="dvs">' + rows.map(function (x) { return x.h; }).join('') + '</div>' : '<div class="empty"><b>📭</b>보낸 신청이 없어요.<br>수리·토너는 위의 🔧(수리 요청 화면)에서 신청해요</div>') +
-    (S.reps.some(isMine) && !DB.canFix ? '<p class="hint">수리 신청의 자세한 진행과 “해결됐어요” 확인은 <a href="' + esc(pageURL('index.html')) + '">수리 요청 화면</a>의 📋 내 요청에서 할 수 있어요.</p>' : '') + '</section>' +
-    (subs.length ? '<section class="card"><h2 class="h2">확인 대기 중인 기기 정보 <small>' + subs.length + '건</small></h2><p class="hint">정보담당이 확인하면 장부에 들어가요.</p><div class="dvs">' + subs.map(function (s) { var d = s.dev ? S.devs[s.dev] : null; return '<div class="dv shoot"><span class="dv-i" aria-hidden="true">' + (TYPES[s.t] || TYPES.etc).i + '</span><span class="dv-m"><b>' + esc(s.loc) + ' · ' + esc(d ? devName(d) : (TYPES[s.t] || TYPES.etc).l + ' (새 기기)') + '</b><small>' + fmtFull(s.at) + '</small></span><span class="dv-r"><span class="dp dp-sub">확인 대기</span>' + (s.by === DB.uid ? '<button type="button" class="btn sm" data-subedit="' + s.id + '">✏️ 고치기</button>' : '') + '</span></div>'; }).join('') + '</div></section>' : '');
-  bindCancel(m);
-  m.querySelectorAll('[data-subedit]').forEach(function (b) { b.onclick = function () { openSubEdit(b.dataset.subedit); }; });
+/** 내가 낸 기기 정보 가운데 위 목록에 안 보이는 것(새로 추가한 기기·다른 자리·맡지 않은 실): 여기서 고치거나 취소한다 */
+function mySubsCard(shown) {
+  var subs = Object.keys(S.subs).map(function (k) { return S.subs[k]; }).filter(function (s) { return isMine(s) && !(s.dev && shown[s.dev]); });
+  if (!subs.length) return '';
+  return '<section class="card"><h2 class="h2">확인 대기 중인 기기 정보 <small>' + subs.length + '건</small></h2><p class="hint">정보담당이 확인하면 장부에 들어가요.</p><div class="dvs">' + subs.map(function (s) {
+    var d = s.dev ? S.devs[s.dev] : null;
+    return '<div class="dv shoot"><span class="dv-i" aria-hidden="true">' + (TYPES[s.t] || TYPES.etc).i + '</span><span class="dv-m"><b>' + esc(s.loc) + ' · ' + esc(d ? devName(d) : (TYPES[s.t] || TYPES.etc).l + ' (새 기기)') + '</b><small>' + fmtFull(s.at) + '</small></span><span class="dv-r"><span class="dp dp-sub">확인 대기</span><button type="button" class="btn sm" data-subedit="' + s.id + '">✏️ 고치기</button></span></div>';
+  }).join('') + '</div></section>';
 }
 
 /* ────────────── ⚙️ 관리 ────────────── */
@@ -1782,7 +1780,7 @@ function editPlace(n) {
         if (S.me && S.me.seats && S.me.seats[n]) S.me.seats[n] = S.me.seats[n].map(function (k) { return k === r.old ? (r.del ? null : r.k) : k; }).filter(Boolean);
       });
       p.seats = live.map(function (r) { return r.k; }); p.g = g;
-      if (n && name !== n) { p.n = name; renamePlaceRefs(n, name); }
+      if (n && name !== n) { p.n = name; renamePlaceRefs(n, name); var mv = {}; mv[n] = name; moveOpenReqs(mv); }
       S.places.sort(function (a, b) { return natCmp(a.n, b.n); });
       if (S.me) store('lg_me', S.me);
       md.close(); toast('저장했어요'); render();
@@ -1814,7 +1812,7 @@ function openClassMap() {
     if (!chg.length) { md.close(); toast('바뀐 이름이 없어요'); return; }
     ask('학급 이름 ' + chg.length + '곳을 바꿀까요?', chg.slice(0, 8).map(function (i) { return esc(cls[i].n) + ' → <b>' + esc(to[i]) + '</b>'; }).join('<br>') + (chg.length > 8 ? '<br>… 외 ' + (chg.length - 8) + '곳' : ''), { ok: '바꾸기' }).then(function (v) {
       if (!v) return;
-      var from = chg.map(function (i) { return cls[i].n; });
+      var from = chg.map(function (i) { return cls[i].n; }), mv = {}; chg.forEach(function (i, k) { mv[from[k]] = to[i]; }); moveOpenReqs(mv);
       chg.forEach(function (i, k) { renamePlaceRefs(from[k], '\u0001' + k); });           // ① 임시 이름으로
       chg.forEach(function (i, k) { cls[i].n = to[i]; renamePlaceRefs('\u0001' + k, to[i]); });   // ② 새 이름으로
       S.places.sort(function (x, y) { return natCmp(x.n, y.n); });
@@ -1822,6 +1820,12 @@ function openClassMap() {
       md.close(); toast('학급 이름 ' + chg.length + '곳을 바꿨어요\n교실 문에 붙인 수리 QR도 새로 인쇄해 주세요', 6000); render();
     });
   };
+}
+/** 실 이름이 바뀌면 아직 안 끝난 수리 요청의 장소도 새 이름으로(기사님이 옛 이름을 보고 다른 교실로 가지 않게). 끝난 기록은 그때 이름 그대로 둔다 */
+function moveOpenReqs(map) {
+  if (!DB.R) return;
+  var up = {}, n = 0; S.reps.forEach(function (r) { var to = map[r.loc]; if (to && REP_OPEN.indexOf(r.st) >= 0) { up[r.id + '/loc'] = to; n++; } });
+  if (n) window.FB.update('reqs', up).then(null, function (e) { console.warn('[수리 요청 장소]', e); toast('진행 중인 수리 요청 ' + n + '건의 장소는 못 바꿨어요. 처리판에서 고쳐 주세요', 5000); });
 }
 function renamePlaceRefs(from, to) {
   if (to) {
@@ -1855,6 +1859,9 @@ function fixMe() {
 }
 function ledgerStart() {
   loadMe();
+  /* 탭 링크로 들어옴(?tab=mine|nb): 선생님 화면의 그 탭으로. 주소에서는 지워서 새로 고침해도 관리자 화면이 유지되게 한다 */
+  var q = new URLSearchParams(location.search), tb = q.get('tab');
+  if (tb) { S.admin = false; store('lg_view', 't'); S.tab = tb === 'nb' ? 'nb' : 'mine'; q.delete('tab'); var qs = q.toString(); history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '')); }
   $('btnRole').onclick = function () {
     var to = function (adm) { S.admin = adm; S.editMe = false; S.back = null; S.room = ''; S.tab = adm ? 'home' : 'mine'; store('lg_view', adm ? 'a' : 't'); render(); window.scrollTo(0, 0); };
     /* 나가면 잠근다: 고친 것은 render() 때마다 이미 저장됐다. 다시 들어올 때는 PIN 을 또 묻는다 */

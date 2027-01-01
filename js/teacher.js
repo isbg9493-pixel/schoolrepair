@@ -5,7 +5,8 @@
  *     - 같은 장소·같은 기기에 열린 요청이 있으면 '이미 접수된 건' 안내(그래도 보낼 수는 있음)
  *     - 주소 ?loc=5학년%201반 이면 장소를 미리 골라 둔다(교실 문에 붙이는 QR용). 장부에서 올 때는 &dev=pc&did=기기번호 도 붙는다
  *     - 장소와 기기를 고르면 장부(ldg/devs)에 있는 그 실의 기기를 보여 주고 고르게 한다(선택). 고르면 reqs.did 로 붙어 장부의 수리 기록에 쌓인다
- *  📋 내 요청: 🚚 진행 중 + 🗂️ 지난 기록(종결·반려·취소, 10건씩 더 보기). 이 기기에서 낸 요청(uid). 완료된 건은 [해결됐어요] / [아직 안 돼요(재요청)], 접수 상태면 [취소]
+ *  탭 줄은 common.js tabsHtml — 🏠 내 교실·💼 노트북은 ledger.html 로 넘어간다(선생님에게는 한 앱)
+ *  📋 내 신청: 수리 요청 + 노트북 신청(ldg/ureqs) + 확인 대기 중인 기기 정보(ldg/subs)를 한곳에. 🚚 진행 중 + 🗂️ 지난 기록(종결·반려·취소, 10건씩 더 보기). 이 기기에서 낸 요청(uid). 완료된 건은 [해결됐어요] / [아직 안 돼요(재요청)], 접수 상태면 [취소]
  *     - 기기를 바꿨거나 기록이 지워져 uid 가 바뀌면 '같은 이름으로 낸 요청'을 보기 전용으로 보여 준다
  *  (🏫 전체 현황 탭은 2026-12-29 선생님 화면에서 뺐다. 같은 고장을 또 내지 않게 하는 일은 요청하기의 '이미 접수된 건' 안내가 맡는다.
  *   renderAll·drawAll 은 탭을 다시 살릴 때를 위해 남겨 두었고, 지금은 부르는 곳이 없다)
@@ -18,8 +19,9 @@
 var T = {
   cfg: cfgOf(null), cfgRaw: null,
   reqs: {},                 // id → 요청 (최근 300개)
-  tab: 'write',
-  name: store('rp_name') || '',
+  ureqs: {}, subs: {},      // 장부 쪽 내 신청(노트북·토너)과 내가 낸 기기 정보. 못 읽으면 빈 채로 둔다
+  tab: new URLSearchParams(location.search).get('tab') === 'mine' ? 'mine' : 'write',
+  name: store('rp_name') || (store('lg_me') || {}).name || '',
   F: null,                  // 요청 폼 상태
   devs: null,               // 장부 기기(ldg/devs) — 장소를 고르면 한 번만 받는다. null 아직, {} 없음·못 읽음
   sending: false
@@ -82,8 +84,27 @@ function locDOut() {
   return (me.slice(0, Math.max(20, 57 - dv.length)) + ' · ' + dv).slice(0, 60);
 }
 
+/* ── 적던 요청 지키기: 다른 탭(내 교실·노트북)은 다른 파일이라 넘어가면 적던 글이 사라진다 → 이 창에만 잠깐 담아 둔다(30분) ── */
+function dirty() { var F = T.F; return F && !T.sending && (F.dev || F.syms.length || F.txt.trim() || F.locD.trim() || F.photos.length); }
+window.addEventListener('pagehide', function () {
+  try {
+    if (T.tab === 'write' && $('fTxt')) keepTyping();
+    if (!dirty()) { sessionStorage.removeItem('rp_draft'); return; }
+    var F = Object.assign({}, T.F, { busy: 0, t: Date.now() });
+    try { sessionStorage.setItem('rp_draft', JSON.stringify(F)); } catch (e) { F.photos = []; sessionStorage.setItem('rp_draft', JSON.stringify(F)); }   // 사진이 커서 안 들어가면 글만
+  } catch (e) {}
+});
+function draftForm() {
+  try {
+    var s = sessionStorage.getItem('rp_draft'); sessionStorage.removeItem('rp_draft');
+    if (!s || new URLSearchParams(location.search).get('did')) return null;
+    var F = JSON.parse(s), q = new URLSearchParams(location.search).get('loc'); if (Date.now() - F.t > 1800000 || (q && q !== F.loc)) return null;   // 다른 교실 QR 로 들어왔으면 새로 적는다
+    return Object.assign(newForm(), F);
+  } catch (e) { return null; }
+}
+
 fbReady.then(function (FB) {
-  T.F = newForm();
+  T.F = draftForm() || newForm();
   FB.on('config', function (c) {
     T.cfgRaw = c; T.cfg = cfgOf(c);
     if (T.tab === 'write' && !T.sending) renderWrite(); else render();
@@ -91,6 +112,8 @@ fbReady.then(function (FB) {
   FB.onLast('reqs', 300, function (v) { T.reqs = v || {}; render(true); }, function () {
     $('main').innerHTML = '<div class="empty"><b>🔒</b>요청 목록을 읽을 수 없어요. 담당 선생님께 보안 규칙 게시를 부탁해 주세요.</div>';
   });
+  /* 장부 쪽 신청은 없어도 수리 요청은 돌아가야 한다 → 오류는 조용히 넘긴다 */
+  [['ureqs', 'ldg/ureqs'], ['subs', 'ldg/subs']].forEach(function (x) { FB.on(x[1], function (v) { T[x[0]] = v || {}; render(true); }, function (e) { console.warn('[장부]', e); }); });
   showName();
   render();
 }, fbFail);
@@ -100,16 +123,20 @@ function showName() { $('who').textContent = T.name ? T.name + ' 선생님' : '�
 $('btnName').onclick = function () {
   ask('이름 바꾸기', '요청에 적힐 이름이에요. 이 기기에 기억해 둘게요.', { input: '예: 홍길동', value: T.name, need: true, max: 20, ok: '저장' }).then(function (v) {
     if (!v) return;
-    T.name = v.slice(0, 20); store('rp_name', T.name); showName();
+    T.name = v.slice(0, 20); saveName(T.name); showName();
     var n = $('fName'); if (n) n.value = T.name;
     render(true);
   });
 };
 
 /* ── 탭 ── */
-document.querySelectorAll('.tabs [data-tab]').forEach(function (b) {
-  b.onclick = function () { T.tab = b.dataset.tab; render(); window.scrollTo({ top: 0 }); };
-});
+function drawTabs(nDone) {
+  var nSign = myUreqs().filter(function (r) { return r.st === 'ok'; }).length, h = tabsHtml('index.html', T.tab === 'mine' ? 'reqs' : 'write', { reqs: nDone, nb: nSign }), box = $('tabsIn');
+  if (box._h === h) return; box._h = h; box.innerHTML = h;
+  box.querySelectorAll('[data-tab]').forEach(function (b) { b.onclick = function () { if (T.tab === 'write' && $('fTxt')) keepTyping(); T.tab = b.dataset.tab; render(); window.scrollTo({ top: 0 }); }; });
+}
+function mineOf(o) { var u = window.FB ? FB.uid : ''; return Object.keys(o).map(function (k) { var r = o[k] || {}; r.id = k; return r; }).filter(function (r) { return r.by === u; }).sort(function (a, b) { return b.at - a.at; }); }
+function myUreqs() { return mineOf(T.ureqs); }
 
 function myList() {
   var uid = window.FB ? FB.uid : '';
@@ -124,9 +151,8 @@ function openList() {
 
 /** soft=true: 목록 갱신 때. 요청하기 화면은 다시 그리지 않고 중복 안내만 고친다(적던 글이 지워지지 않게) */
 function render(soft) {
-  document.querySelectorAll('.tabs [data-tab]').forEach(function (b) { b.classList.toggle('on', b.dataset.tab === T.tab); });
   var mine = myList(), waiting = mine.filter(function (q) { return viewSt(q, T.cfg) === 'done'; }).length;
-  var n = $('nMine'); n.textContent = waiting; n.classList.toggle('hidden', !waiting);
+  drawTabs(waiting);
   if (!window.FB) return;
   if (T.tab === 'write') { if (soft && $('fLoc')) { dupCheck(); return; } if (!T.sending) renderWrite(); }
   else if (T.tab === 'mine') renderMine(mine);
@@ -189,7 +215,7 @@ function renderWrite() {
     '<section class="card fld">' +
       '<div class="lbl"><em>6</em> 요청하는 분</div>' +
       '<input id="fName" maxlength="20" placeholder="이름 (예: 홍길동)" value="' + esc(T.name) + '">' +
-      '<p class="hint">이 기기에 기억해 두고, 진행 상황은 <b>📋 내 요청</b>에서 볼 수 있어요.</p>' +
+      '<p class="hint">이 기기에 기억해 두고, 진행 상황은 <b>📋 내 신청</b>에서 볼 수 있어요.</p>' +
     '</section>' +
     '<button type="button" class="btn acc big wide" id="fSend">🔧 수리 요청 보내기</button>' +
     '</aside></div>';
@@ -321,7 +347,7 @@ function send() {
   var name = ($('fName').value || '').trim().slice(0, 20);
   var miss = !F.loc ? '장소를 골라 주세요.' : !F.dev ? '기기를 골라 주세요.' : (!F.syms.length && !F.txt.trim()) ? '증상을 고르거나 자세히 적어 주세요.' : !name ? '요청하는 분 이름을 적어 주세요.' : F.busy ? '사진을 줄이는 중이에요. 잠시만요.' : '';
   if (miss) { toast(miss); var b = $('fSend'); b.classList.add('shake'); setTimeout(function () { b.classList.remove('shake'); }, 500); return; }
-  T.name = name; store('rp_name', name); showName();
+  T.name = name; saveName(name); showName();
   var dev = devOf(cfg, F.dev);
   var sym = F.syms.length ? F.syms.join(' · ') : '기타 (자세히 참고)';
   ask('이렇게 보낼까요?',
@@ -365,9 +391,9 @@ function doSend(name, sym) {
         '<div class="done-ico">✅</div>' +
         '<h2>요청을 보냈어요!</h2>' +
         '<p class="done-no">접수번호 <b>#' + res.no + '</b></p>' +
-        '<p class="muted">담당자에게 바로 알림이 가요. 처리되면 <b>📋 내 요청</b>에 결과가 올라와요.<br>결과를 보고 <b>해결됐어요</b>를 눌러 주시면 마무리돼요.</p>' +
-        tipHtml(tips, '💡 기사님 오시기 전에 해 볼 수 있어요', '이걸로 해결되면 <b>📋 내 요청</b>에서 [요청 취소]를 눌러 주세요. (담당자가 확인하기 전까지 취소할 수 있어요)') +
-        '<div class="row" style="justify-content:center"><button type="button" class="btn main" id="goMine">📋 내 요청 보기</button>' +
+        '<p class="muted">담당자에게 바로 알림이 가요. 처리되면 <b>📋 내 신청</b>에 결과가 올라와요.<br>결과를 보고 <b>해결됐어요</b>를 눌러 주시면 마무리돼요.</p>' +
+        tipHtml(tips, '💡 기사님 오시기 전에 해 볼 수 있어요', '이걸로 해결되면 <b>📋 내 신청</b>에서 [요청 취소]를 눌러 주세요. (담당자가 확인하기 전까지 취소할 수 있어요)') +
+        '<div class="row" style="justify-content:center"><button type="button" class="btn main" id="goMine">📋 내 신청 보기</button>' +
         '<button type="button" class="btn ghost" id="goMore">✍️ 하나 더 요청하기</button></div>' +
       '</section>';
     $('goMine').onclick = function () { T.tab = 'mine'; render(); };
@@ -380,7 +406,7 @@ function doSend(name, sym) {
   });
 }
 
-/* ────────────────────────────── 📋 내 요청 ────────────────────────────── */
+/* ────────────────────────────── 📋 내 신청 ────────────────────────────── */
 function renderMine(mine) {
   // 다른 기기(휴대폰·교실 PC)에서 같은 이름으로 낸 요청도 함께 보여 준다(보기 전용). 이관분은 이름이 없어 사람을 가릴 수 없다
   var other = [];
@@ -393,16 +419,22 @@ function renderMine(mine) {
   var isPast = function (q) { var st = viewSt(q, T.cfg); return st === 'closed' || st === 'rej' || st === 'cancel'; };
   var now = all.filter(function (q) { return !isPast(q); }), past = all.filter(isPast);
   var wait = mine.filter(function (q) { return viewSt(q, T.cfg) === 'done'; });
-  var n = T.pastN || 10, card = function (q) { return cardMine(q, q.by !== FB.uid); };
+  var n = T.pastN || 10, card = function (q) { return q.k ? cardUreq(q) : cardMine(q, q.by !== FB.uid); };
+  /* 노트북 신청도 같은 줄에 시간순으로 섞는다. 확인 대기 중인 기기 정보는 고치는 곳(내 교실)으로 안내만 */
+  var ur = myUreqs(), byAt = function (a, b) { return b.at - a.at; }, sign = ur.filter(function (r) { return r.st === 'ok'; }).length, nSub = mineOf(T.subs).length;
+  now = now.concat(ur.filter(function (r) { return RQ_OPEN.indexOf(r.st) >= 0; })).sort(byAt); past = past.concat(ur.filter(function (r) { return RQ_OPEN.indexOf(r.st) < 0; })).sort(byAt);
   $('main').innerHTML =
+    (sign ? '<a class="note good sg-go" href="' + esc(pageURL('ledger.html', { tab: 'nb' })) + '">✍️ 노트북 신청에 <b>서명할 것이 ' + sign + '건</b> 있어요. 눌러서 서명하기 →</a>' : '') +
     (wait.length ? '<div class="note good">✅ 처리가 끝난 요청이 <b>' + wait.length + '건</b> 있어요. 눌러서 결과를 보고 <b>해결됐어요</b>를 눌러 주세요.</div>' : '') +
-    (!all.length ? '<div class="empty"><b>📭</b>보낸 요청이 아직 없어요.</div>' :
+    (!now.length && !past.length ? '<div class="empty"><b>📭</b>보낸 신청이 아직 없어요.</div>' :
       '<h3 class="sec-h">🚚 진행 중 ' + now.length + '건</h3>' +
-      (now.length ? '<div class="list">' + now.map(card).join('') + '</div>' : '<div class="empty"><b>👍</b>진행 중인 요청이 없어요.</div>') +
+      (now.length ? '<div class="list">' + now.map(card).join('') + '</div>' : '<div class="empty"><b>👍</b>진행 중인 신청이 없어요.</div>') +
       (past.length ? '<h3 class="sec-h">🗂️ 지난 기록 ' + past.length + '건 <small>최근 순</small></h3><div class="list">' + past.slice(0, n).map(card).join('') + '</div>' +
         (past.length > n ? '<button type="button" class="btn ghost wide" id="morePast">더 보기 (' + (past.length - n) + '건 남음)</button>' : '') : '')) +
+    (nSub ? '<p class="note soft">🏠 내가 낸 기기 정보 <b>' + nSub + '건</b>은 정보담당 확인을 기다리고 있어요. 고치거나 취소하려면 <a href="' + esc(pageURL('ledger.html', { tab: 'mine' })) + '">내 교실</a>에서 해 주세요.</p>' : '') +
     (other.length ? '<p class="muted" style="margin:10px 2px 0;font-size:13px">📱 <b>다른 기기</b> 표시는 "' + esc(T.name) + '" 이름으로 다른 기기에서 낸 요청이에요. 보기만 돼요.</p>' : '');
   $('main').querySelectorAll('[data-id]').forEach(function (b) { b.onclick = function () { openDetail(b.dataset.id); }; });
+  $('main').querySelectorAll('[data-ur]').forEach(function (b) { b.onclick = function () { openUreq(b.dataset.ur); }; });
   if ($('morePast')) $('morePast').onclick = function () { T.pastN = n + 20; render(); };
 }
 function cardMine(q, far) {
@@ -417,6 +449,40 @@ function cardMine(q, far) {
       (q.seen && st === 'new' ? '<span>👀 담당자가 확인했어요</span>' : '') +
       (q.plan && isOpen(st) ? '<span>📅 ' + esc(q.plan.slice(5).replace('-', '/')) + ' 방문 예정</span>' : '') + '</div>' +
   '</button>';
+}
+/* ── 노트북·토너 신청(장부) 카드 ── */
+var UR_COL = { 'new': 'new', ok: 'prog', sg: 'prog', done: 'closed', no: 'rej', cancel: 'cancel' };   // 단계 → 수리 카드와 같은 색 이름
+function urPill(r) { return '<span class="st st-' + UR_COL[r.st] + '">' + (r.k === 'toner' && r.st === 'new' ? '접수' : r.st === 'ok' ? '서명해 주세요' : (RST[r.st] || RST['new'])[0]) + '</span>'; }
+/** 신청 → 승인 → 서명 → 받기·돌려주기. 칸 이름은 '끝난 일'이라 지금 기다리는 칸 앞까지 켠다 */
+function urSteps(r) {
+  if (r.k === 'toner' || ['new', 'ok', 'sg', 'done'].indexOf(r.st) < 0) return '';
+  var lab = ['신청', '승인', '서명', { loan: '받기', back: '돌려주기', keep: '완료' }[r.k] || '완료'], cur = ['new', 'ok', 'sg', 'done'].indexOf(r.st), h = '<div class="steps">';
+  lab.forEach(function (l, i) { h += (i ? '<i class="' + (i <= cur ? 'on' : '') + '"></i>' : '') + '<span class="' + (i <= cur ? 'on' : '') + (i === cur ? ' cur' : '') + '"><em>' + (i <= cur ? '✓' : i + 1) + '</em>' + l + '</span>'; });
+  return h + '</div>';
+}
+function urNext(r) {
+  return r.k === 'toner' ? '' : r.st === 'new' ? '정보담당이 승인하면 여기서 서명해요.' : r.st === 'ok' ? '승인됐어요. 서명하면 다음으로 넘어가요.' :
+    r.st === 'sg' ? ({ loan: '정보담당에게 노트북을 받으세요.', back: '정보담당에게 노트북을 돌려주세요.' }[r.k] || '') : '';
+}
+function cardUreq(r) {
+  var K = RKIND[r.k] || ['📄', '신청'], nx = urNext(r);
+  return '<button type="button" class="rq s-' + UR_COL[r.st] + '" data-ur="' + esc(r.id) + '"><div class="rq-h">' + urPill(r) + '</div>' +
+    '<div class="rq-loc">' + K[0] + ' ' + esc(K[1]) + '</div>' + (r.t || r.loc ? '<div class="rq-sym">' + esc([r.loc, r.t].filter(Boolean).join(' · ')) + '</div>' : '') + urSteps(r) +
+    (nx ? '<div class="rq-sym"><b>' + nx + '</b></div>' : '') + '<div class="rq-f"><span>' + fmtDT(r.at) + '</span>' + (r.res ? '<span>💬 ' + esc(r.res) + '</span>' : '') + '</div></button>';
+}
+function openUreq(id) {
+  var r = T.ureqs[id]; if (!r) return;
+  var K = RKIND[r.k] || ['📄', '신청'], nx = urNext(r), can = r.st === 'new' || r.st === 'ok';
+  var md = openModal('<h3>' + K[0] + ' ' + esc(K[1]) + '</h3><div class="row">' + urPill(r) + '</div>' + urSteps(r) + '<div class="info">' +
+    [[r.loc, r.t].filter(Boolean).join(' · '), r.txt, r.res ? '💬 ' + r.res : '', nx].filter(Boolean).map(function (x) { return '<p>' + esc(x) + '</p>'; }).join('') + '<p class="muted">' + fmtDT(r.at) + '</p></div>' +
+    '<div class="row end">' + (can ? '<button type="button" class="btn danger" id="uCancel">신청 취소</button>' : '') +
+    (r.k === 'toner' ? '' : '<a class="btn' + (r.st === 'ok' ? ' main' : '') + '" href="' + esc(pageURL('ledger.html', { tab: 'nb' })) + '">' + (r.st === 'ok' ? '✍️ 서명하러 가기' : '💼 노트북에서 보기') + '</a>') + '</div>');
+  if (can) md.el.querySelector('#uCancel').onclick = function () {
+    ask('신청을 취소할까요?', '', { ok: '신청 취소', danger: true }).then(function (v) {
+      if (!v) return;
+      FB.set('ldg/ureqs/' + id + '/st', 'cancel').then(function () { md.close(); toast('신청을 취소했어요.'); }, function (e) { toast('취소하지 못했어요. ' + errWhy(e), 4500); });
+    });
+  };
 }
 /** 택배 배송조회처럼: 접수 → 처리중 → 완료 → 종결 */
 function stepsHtml(q, st) {

@@ -65,3 +65,4 @@
 .chip.pk small{font-size:13px;font-weight:600;color:var(--sub);overflow-wrap:anywhere}
 .chip.pk.on small{color:#fff}
 .chip.add.on{color:#fff}
+a.sg-go{display:block;text-decoration:none}

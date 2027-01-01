@@ -6,7 +6,7 @@
 
 | 화면 | 주소 |
 |---|---|
-| 선생님 요청 | `index.html` (교실 QR은 `index.html?loc=5학년 1반`) |
+| 선생님 입구(수리 요청·내 신청 → 내 교실·노트북) | `index.html` (교실 QR은 `index.html?loc=5학년 1반`) |
 | 처리판(공용 PIN) | `staff.html` |
 | 설치 안내 | `setup.html` |
 

@@ -116,7 +116,7 @@ button.dv:hover{border-color:var(--main)}
 
 /* 탭이 다섯 개라 휴대폰에서 넘칠 수 있다: 넘치면 왼쪽부터 보이게(가운데 정렬이면 첫 탭이 잘린다) */
 .tabs{justify-content:safe center}
-@media (max-width:480px){.tabs{padding:8px 6px}.tabs-in{gap:0}.tabs button{padding:6px 7px;font-size:14px}.tabs .n{margin-left:2px;min-width:18px;padding:0 4px}}
+@media (max-width:480px){.tabs.adm{padding:8px 6px}.adm .tabs-in{gap:0}.tabs.adm button{padding:6px 7px;font-size:14px}.adm .n{margin-left:2px;min-width:18px;padding:0 4px}}
 
 /* 종류 고르기 칩(현황), 실별·종류별 바꾸기(목록) */
 .types{overflow-x:auto;flex-wrap:nowrap;padding-bottom:2px;scrollbar-width:none}
@@ -129,7 +129,7 @@ button.dv:hover{border-color:var(--main)}
 .tb tr.pick:hover td{background:var(--soft2)}
 .tb tr.pick.on td{background:var(--soft);font-weight:800}
 .h4 small{font-weight:700}
-@media (max-width:480px){.tabs button{padding:6px 6px}}
+@media (max-width:480px){.tabs.adm button{padding:6px 6px}}
 
 /* 기기 정보 적기: 제조사는 칩, 연식은 고르기, 나머지는 접어 둔다 */
 .fld .lbl{font-size:14px;font-weight:800}

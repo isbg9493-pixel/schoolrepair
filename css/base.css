@@ -74,11 +74,14 @@ textarea{resize:vertical;line-height:1.6}
 .tabs{position:sticky;top:56px;z-index:40;display:flex;justify-content:center;padding:10px 12px;background:var(--bg);overflow-x:auto;scrollbar-width:none}
 .tabs::-webkit-scrollbar{display:none}
 .tabs-in{display:inline-flex;gap:2px;padding:4px;border-radius:999px;background:var(--card);box-shadow:var(--shadow);border:1px solid var(--line)}
-.tabs button{flex:0 0 auto;min-height:38px;border:0;background:transparent;border-radius:999px;padding:6px 16px;font-size:15px;font-weight:800;color:var(--sub);white-space:nowrap}
-.tabs button:hover{color:var(--ink)}
-.tabs button.on{background:var(--navy);color:#fff}
-@media (prefers-color-scheme:dark){.tabs button.on{background:var(--main)}}
-@media (max-width:420px){.tabs button{padding:6px 11px;font-size:14px}}
+.tabs :is(button,a){flex:0 0 auto;min-height:38px;border:0;background:transparent;border-radius:999px;padding:6px 16px;font-size:15px;font-weight:800;color:var(--sub);white-space:nowrap}
+.tabs :is(button,a):hover{color:var(--ink)}
+.tabs :is(button,a).on{background:var(--navy);color:#fff}
+@media (prefers-color-scheme:dark){.tabs :is(button,a).on{background:var(--main)}}
+@media (max-width:420px){.tabs :is(button,a){padding:6px 11px;font-size:14px}}
+.tabs a{display:inline-flex;align-items:center;text-decoration:none}
+.tabs i{font-style:normal;margin-right:5px}
+@media (max-width:480px){.tabs i{display:none}.tabs{padding:10px 8px}}
 .tabs .n{display:inline-block;min-width:20px;padding:0 6px;margin-left:4px;border-radius:999px;background:var(--acc);color:#1c2b4a;font-size:12px;line-height:20px}
 
 .wrap{width:min(760px,100%);margin:0 auto;padding:4px 14px 90px;display:flex;flex-direction:column;gap:14px}
@@ -196,8 +199,8 @@ table.tb{width:100%;border-collapse:collapse;font-size:14px}
   .shell{display:grid;grid-template-columns:232px minmax(0,1fr);gap:28px;max-width:1440px;margin:0 auto;padding:24px 32px 60px;align-items:start}
   .shell>.tabs{position:sticky;top:88px;padding:0;background:none;justify-content:stretch;overflow:visible}
   .shell>.tabs-in,.shell>.tabs .tabs-in{display:flex;flex-direction:column;gap:4px;width:100%;padding:10px;border-radius:20px}
-  .tabs button{justify-content:flex-start;text-align:left;min-height:48px;padding:10px 16px;font-size:16px;border-radius:14px;display:flex;align-items:center;gap:6px}
-  .tabs button .n{margin-left:auto}
+  .tabs :is(button,a){justify-content:flex-start;text-align:left;min-height:48px;padding:10px 16px;font-size:16px;border-radius:14px;display:flex;align-items:center;gap:6px}
+  .tabs :is(button,a) .n{margin-left:auto}
   .shell>.wrap{grid-column:2;width:100%;max-width:none;margin:0;padding:0 0 40px;gap:18px}
   .shell>.tabs.hidden+.wrap{grid-column:1/-1;max-width:760px;margin:0 auto}
   .card{padding:22px 24px}
@@ -216,14 +219,14 @@ table.tb{width:100%;border-collapse:collapse;font-size:14px}
 /* 다크 모드에서는 남색이 밝아지므로 그 위 글씨를 어둡게 (2026-12-20 디자인 검토) — 뒤에 있어야 위 규칙을 이긴다
    맨 위 띠(.top)는 뺀다: 다크 모드에서 바탕이 밝아지지 않고 거의 검정(#0c111a)이라 글씨는 흰색 그대로여야 보인다 (2026-12-25) */
 @media (prefers-color-scheme:dark){
-  .btn.navy,.tabs button.on,.s-tabs button.on{color:#11151d}
+  .btn.navy,.tabs :is(button,a).on,.s-tabs button.on{color:#11151d}
 }
 
 /* ── 손가락으로 누르는 기기(휴대폰·아이패드): 누름 영역을 44px 이상으로 (2026-12-29 휴대폰 점검) ── */
 @media (pointer:coarse){
   .btn.sm{min-height:44px;padding:8px 14px}
   .top .btn{min-height:44px;padding:8px 12px}
-  .tabs button{min-height:44px}
+  .tabs :is(button,a){min-height:44px}
   .chips.sm .chip{min-height:44px;padding:8px 13px}
 }
 /* 버튼·라벨 안의 작은 글씨가 12px 아래로 내려가지 않게 */
